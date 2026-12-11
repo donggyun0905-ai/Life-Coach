@@ -96,13 +96,11 @@ class MainActivity : AppCompatActivity() {
         healthConnectClient = HealthConnectClient.getOrCreate(this)
 
         val uid = DeviceStore.uid(this)
-        val uidView = findViewById<TextView>(R.id.tv_uid)
-        uidView.text = "내 기기 코드\n$uid\n(길게 눌러 복사 → 웹에서 사용자 등록)"
-        uidView.setOnLongClickListener {
+        findViewById<TextView>(R.id.tv_uid).text = uid
+        findViewById<Button>(R.id.btn_copy_uid).setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("uid", uid))
-            Toast.makeText(this, "기기 코드를 복사했습니다", Toast.LENGTH_SHORT).show()
-            true
+            Toast.makeText(this, "기기 코드를 복사했어요", Toast.LENGTH_SHORT).show()
         }
         showLastSync()
 
@@ -119,13 +117,13 @@ class MainActivity : AppCompatActivity() {
 
         // 15분 주기를 기다리지 않고 즉시 한 번 동기화
         findViewById<Button>(R.id.btn_sync_now).setOnClickListener {
-            Toast.makeText(this, "동기화 시작...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "건강 기록을 보내는 중이에요…", Toast.LENGTH_SHORT).show()
             val syncNowRequest = OneTimeWorkRequestBuilder<HealthWorker>().build()
             val wm = WorkManager.getInstance(this)
             wm.enqueue(syncNowRequest)
             wm.getWorkInfoByIdLiveData(syncNowRequest.id).observe(this) { info ->
                 if (info != null && info.state.isFinished) {
-                    val msg = if (info.state == WorkInfo.State.SUCCEEDED) "동기화 완료" else "동기화 실패 (네트워크/권한 확인)"
+                    val msg = if (info.state == WorkInfo.State.SUCCEEDED) "보내기 완료!" else "보내지 못했어요. 인터넷과 권한을 확인해주세요."
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     showLastSync()
                 }
@@ -148,8 +146,8 @@ class MainActivity : AppCompatActivity() {
     private fun showLastSync() {
         val last = DeviceStore.lastSync(this)
         findViewById<TextView>(R.id.tv_last_sync).text =
-            if (last == null) "아직 동기화 기록이 없습니다"
-            else "마지막 동기화: " + DateFormat.getDateTimeInstance().format(Date.from(last))
+            if (last == null) "아직 보낸 기록이 없어요"
+            else "마지막으로 보낸 시각: " + DateFormat.getDateTimeInstance().format(Date.from(last))
     }
 }
 

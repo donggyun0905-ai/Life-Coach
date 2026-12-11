@@ -2,4 +2,18 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- 라이프코치 브랜드 색 (웹 앱 index.css 와 동일) -->
+    <color name="brand">#FF1E9C78</color>
+    <color name="brand_strong">#FF147A5F</color>
+    <color name="brand_soft">#FFE4F4EE</color>
+    <color name="brand_grad_start">#FF34C08F</color>
+    <color name="brand_grad_end">#FF127A63</color>
+    <color name="sun">#FFFFC27A</color>
+    <color name="bg">#FFF5F7F4</color>
+    <color name="surface">#FFFFFFFF</color>
+    <color name="surface_2">#FFF0F3F1</color>
+    <color name="text_1">#FF17211D</color>
+    <color name="text_2">#FF4D5A55</color>
+    <color name="text_3">#FF7B8682</color>
 </resources>

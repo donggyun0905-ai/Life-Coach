@@ -13,6 +13,7 @@ import random
 from datetime import datetime, timedelta, date
 
 from app.core.config import today_local
+from app.models import fcm as _fcm, pill as _pill  # noqa: F401  (테이블 생성용)
 from app.schemas.database import Base, SessionLocal, engine
 from app.models.health import (
     StepData, HeartRateData, DistanceData, CaloriesData,

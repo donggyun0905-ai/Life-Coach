@@ -66,3 +66,9 @@ cd frontend/Customized_lifesytle-main/customize && npm test -- --watchAll=false
 - 모든 API는 `Authorization: Bearer <API_TOKEN>` 필요. 관리자 API(`/v1/data/uids`, `/v1/view/*`)는 `ADMIN_TOKEN` 설정 시에만 동작.
 - uid가 사실상 접근 키이므로 추측 불가능한 값(앱이 자동 생성)을 사용하고 외부에 공유하지 않는다.
 - 프론트의 `REACT_APP_API_TOKEN`은 번들에 포함되어 공개된다 — 실제 로그인(사용자 인증) 도입 전까지는 1차 방어선일 뿐이다.
+
+## 앱 화면 / 아이콘
+![화면 미리보기](branding/app-screens-preview.png)
+
+- 웹 앱은 홈 화면에 설치 가능한 PWA (오늘 · 기록 · 복약 · 더보기 4탭, 큰 글씨 모드 지원)
+- 아이콘·스토어 이미지 원본은 [`branding/`](branding/README.md)
