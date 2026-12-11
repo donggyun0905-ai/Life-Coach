@@ -48,11 +48,20 @@ def _one_line_advice(avgs, score):
     return ADVICE_TEMPLATES[_weakest_metric(avgs)]
 
 
+def _fmt_minutes(minutes):
+    """421 → '7시간 1분', 480 → '8시간', 45 → '45분'"""
+    minutes = round(minutes)
+    h, m = divmod(minutes, 60)
+    if h and m:
+        return f"{h}시간 {m}분"
+    return f"{h}시간" if h else f"{m}분"
+
+
 def _summary_of_last_month(avgs30):
     return (
-        f"지난 한 달간 하루 평균 {round(avgs30['steps'])}보 걸으셨고, "
-        f"평균 수면 시간은 {round(avgs30['sleep_minutes'])}분, "
-        f"평균 칼로리 소모는 {_round1(avgs30['calories_kcal'])}kcal였어요."
+        f"지난 한 달간 하루 평균 {round(avgs30['steps']):,}걸음 걸으셨고, "
+        f"평균 수면 시간은 {_fmt_minutes(avgs30['sleep_minutes'])}, "
+        f"평균 칼로리 소모는 {round(avgs30['calories_kcal']):,}kcal였어요."
     )
 
 

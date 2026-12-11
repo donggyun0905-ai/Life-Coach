@@ -174,6 +174,18 @@ function Records() {
         </div>
         {report.loading ? (
           <div className="skeleton" style={{ height: '5rem' }} />
+        ) : report.error ? (
+          <Empty
+            icon="alert"
+            title="분석을 불러오지 못했어요"
+            action={
+              <button className="btn btn-sm btn-ghost" onClick={report.reload}>
+                다시 시도
+              </button>
+            }
+          >
+            인터넷 연결을 확인해주세요.
+          </Empty>
         ) : habit ? (
           <div style={{ display: 'grid', gap: '0.8rem' }}>
             <div>

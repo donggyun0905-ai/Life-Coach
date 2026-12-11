@@ -25,12 +25,13 @@ def analyze_pill_image_llm(image_path: str) -> dict:
     if not api_key:
         return {"error": "no_api_key"}
 
-    import google.generativeai as genai  # 무거운 의존성이라 실제 사용할 때만 로드
+    # 무거운 의존성이라 실제 사용할 때만 로드.
+    # (예전 google-generativeai 패키지는 지원 종료 → 공식 후속 패키지 google-genai 사용)
+    from google import genai
+    from google.genai import types
 
-    genai.configure(api_key=api_key)
-
-    # 모델은 GEMINI_MODEL 환경변수로 교체 가능
-    model = genai.GenerativeModel(GEMINI_MODEL)
+    # 60초 안에 답이 없으면 포기 (사용자가 로딩 화면에 갇히지 않게)
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60_000))
 
     # 이미지 열기
     img = Image.open(image_path).convert("RGB")
@@ -55,7 +56,12 @@ def analyze_pill_image_llm(image_path: str) -> dict:
 """
 
     try:
-        response = model.generate_content([system_prompt, img], request_options={"timeout": 60})
+        # 모델은 GEMINI_MODEL 환경변수로 교체 가능
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=[system_prompt, img],
+            config=types.GenerateContentConfig(response_mime_type="application/json"),
+        )
         text = (response.text or "").strip()
     except Exception as e:  # 네트워크/쿼터/안전필터 등
         return {"error": f"llm_call_failed: {type(e).__name__}"}

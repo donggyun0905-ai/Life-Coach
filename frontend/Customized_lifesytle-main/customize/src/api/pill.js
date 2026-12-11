@@ -12,6 +12,7 @@ export async function uploadPillImage(uid, file) {
   // Content-Type은 axios가 boundary 포함해서 자동 설정하도록 둔다
   const res = await axios.post(`${BASE_URL}/v1/ingest/pill_image`, formData, {
     headers: withBearer(),
+    timeout: 90_000, // 서버 분석 제한(60초) + 업로드 여유. 끝없이 기다리지 않게.
   });
   return res.data;
 }
