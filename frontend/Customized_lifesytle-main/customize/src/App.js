@@ -1,34 +1,43 @@
-import { Routes, Route } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import TabBar from './components/TabBar';
+import { useSession } from './context/SessionContext';
+import Home from './pages/Home';
+import Meds from './pages/Meds';
+import More from './pages/More';
+import Records from './pages/Records';
+import Welcome from './pages/Welcome';
 
-import BottomTabBar from './components/BottomTabBar';
-import HomePage from './pages/HomePage';
-import GuardianHome from './pages/GuardianHome';
-import UserHome from './pages/UserHome';
-import HealthFeedbackPage from './pages/HealthFeedbackPage';
-import CheckDataPage from './pages/CheckDataPage';
-import CheckfigPage from './pages/CheckfigPage';
-import GetFeedbackPage from './pages/GetFeedbackPage';
-import GuardianSharePage from './pages/GuardianSharePage';
-import MedicationPage from './pages/MedicationPage';
-import MediInfoPage from './pages/MediInfoPage';
+// 연결된 사람이 있어야 들어갈 수 있는 탭 화면들
+function TabLayout() {
+  const { isReady } = useSession();
+  const { pathname } = useLocation();
+  // 탭을 바꾸면 항상 맨 위부터 보이게
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  if (!isReady) return <Navigate to="/" replace />;
+  return (
+    <div className="app">
+      <Outlet />
+      <TabBar />
+    </div>
+  );
+}
 
 function App() {
+  const { isReady } = useSession();
   return (
-    <>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/guardian" element={<GuardianHome />} />
-        <Route path="/user" element={<UserHome />} />
-        <Route path="/health-feedback" element={<HealthFeedbackPage />} />
-        <Route path="/check-data" element={<CheckDataPage />} />
-        <Route path="/check-fig" element={<CheckfigPage />} />
-        <Route path="/get-feedback" element={<GetFeedbackPage />} />
-        <Route path="/guardian-share" element={<GuardianSharePage />} />
-        <Route path="/medication" element={<MedicationPage />} />
-        <Route path="/medi-info" element={<MediInfoPage />} />
-      </Routes>
-      <BottomTabBar />
-    </>
+    <Routes>
+      <Route path="/" element={isReady ? <Navigate to="/home" replace /> : <Welcome />} />
+      <Route element={<TabLayout />}>
+        <Route path="/home" element={<Home />} />
+        <Route path="/records" element={<Records />} />
+        <Route path="/meds" element={<Meds />} />
+        <Route path="/more" element={<More />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
 

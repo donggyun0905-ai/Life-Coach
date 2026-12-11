@@ -12,7 +12,9 @@ Render Postgres에 넣고 싶으면 실행 전에:
 import random
 from datetime import datetime, timedelta, date
 
-from app.schemas.database import SessionLocal
+from app.core.config import today_local
+from app.models import fcm as _fcm, pill as _pill  # noqa: F401  (테이블 생성용)
+from app.schemas.database import Base, SessionLocal, engine
 from app.models.health import (
     StepData, HeartRateData, DistanceData, CaloriesData,
     SleepData, ExerciseData, OxygenData, DailySummary,
@@ -29,11 +31,12 @@ def clear_existing(db, uid):
 
 
 def seed():
+    Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         clear_existing(db, TEST_UID)
 
-        today = date.today()
+        today = today_local()
 
         for day_offset in range(DAYS, -1, -1):
             day = today - timedelta(days=day_offset)

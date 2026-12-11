@@ -1,56 +1,73 @@
-from pydantic import BaseModel
 from datetime import datetime
 
-# ✅ 공통 베이스
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from ..core.config import to_local_naive
+from ..core.security import is_valid_uid
+
+
+# ✅ 공통 베이스: uid 형식 검증 + 시각을 APP_TZ 로컬 시각으로 정규화
 class BaseHealth(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     uid: str
 
-    class Config:
-        orm_mode = True
+    @field_validator("uid")
+    @classmethod
+    def _check_uid(cls, v: str) -> str:
+        if not is_valid_uid(v):
+            raise ValueError("invalid uid")
+        return v
+
+    @field_validator("start_time", "end_time", "time", mode="after", check_fields=False)
+    @classmethod
+    def _normalize_tz(cls, v: datetime) -> datetime:
+        return to_local_naive(v)
+
+
+class _Interval(BaseHealth):
+    start_time: datetime
+    end_time: datetime
+
+    @model_validator(mode="after")
+    def _check_order(self):
+        if self.end_time < self.start_time:
+            raise ValueError("end_time must be >= start_time")
+        return self
 
 
 # 🚶 Steps
-class StepDTO(BaseHealth):
-    count: int
-    start_time: datetime
-    end_time: datetime
+class StepDTO(_Interval):
+    count: int = Field(ge=0, le=200_000)
 
 
 # ❤️ Heart Rate
 class HeartRateDTO(BaseHealth):
-    bpm: float
+    bpm: float = Field(gt=0, le=300)
     time: datetime
 
 
 # 📏 Distance
-class DistanceDTO(BaseHealth):
-    distance: float
-    start_time: datetime
-    end_time: datetime
+class DistanceDTO(_Interval):
+    distance: float = Field(ge=0, le=500_000)
 
 
 # 🔥 Calories
-class CaloriesDTO(BaseHealth):
-    calories_kcal: float
-    start_time: datetime
-    end_time: datetime
+class CaloriesDTO(_Interval):
+    calories_kcal: float = Field(ge=0, le=50_000)
 
 
 # 😴 Sleep
-class SleepDTO(BaseHealth):
-    title: str
-    start_time: datetime
-    end_time: datetime
+class SleepDTO(_Interval):
+    title: str = Field(default="Sleep Session", max_length=50)
 
 
 # 🏃 Exercise
-class ExerciseDTO(BaseHealth):
-    exercise_type: str
-    start_time: datetime
-    end_time: datetime
+class ExerciseDTO(_Interval):
+    exercise_type: str = Field(max_length=100)
 
 
 # 🩸 Oxygen
 class OxygenDTO(BaseHealth):
-    percentage: float
+    percentage: float = Field(ge=0, le=100)
     time: datetime

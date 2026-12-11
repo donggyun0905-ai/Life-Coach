@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 하트 + 심박선 + 해. 적응형 아이콘 안전영역(66dp) 안에 들어오도록 0.58배 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group android:pivotX="512" android:pivotY="512" android:scaleX="0.58" android:scaleY="0.58">
+        <path android:fillColor="#FFFFC27A"
+            android:pathData="M678,262a74,74 0,1 0,148 0a74,74 0,1 0,-148 0z" />
+        <group android:translateX="232" android:translateY="250" android:scaleX="5.6" android:scaleY="5.6">
+            <path android:fillColor="#FFFFFFFF"
+                android:pathData="M50,88C20,66 6,48 6,31C6,17 17,7 30,7C39,7 46,12 50,19C54,12 61,7 70,7C83,7 94,17 94,31C94,48 80,66 50,88Z" />
+            <path android:fillColor="#00000000"
+                android:strokeColor="#FF1A9A76"
+                android:strokeWidth="6.5"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M16,46H35L41,34L49,60L57,38L62,46H84" />
+        </group>
+    </group>
+</vector>

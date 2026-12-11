@@ -1,397 +1,240 @@
-from fastapi import APIRouter, Depends, HTTPException, Security, File, UploadFile, Header, Form
-from sqlalchemy.orm import Session
-from typing import List
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from datetime import date
-from ..models.pill import PillResult
-from ..models.pill_ai import analyze_pill_image_llm
-import uuid
-import os, shutil
 import json
+import logging
+import os
+import uuid
+from io import BytesIO
+from typing import Callable, List, Type
 
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, conlist
+from sqlalchemy.orm import Session
+
+from ..core import config
+from ..core.security import require_api_token, uid_query, validate_uid
+from ..models.daliy_sum import daily_summary
 from ..models.health import (
-    StepData, HeartRateData, DistanceData, CaloriesData,
-    SleepData, ExerciseData, OxygenData, DailySummary
+    CaloriesData,
+    DistanceData,
+    ExerciseData,
+    HeartRateData,
+    OxygenData,
+    SleepData,
+    StepData,
 )
-from ..schemas.dto import (
-    StepDTO, HeartRateDTO, DistanceDTO, CaloriesDTO,
-    SleepDTO, ExerciseDTO, OxygenDTO
-)
+from ..models.pill import PillDose, PillResult
+from ..models.pill_ai import analyze_pill_image_llm
 from ..schemas.database import get_db
+from ..schemas.dto import (
+    CaloriesDTO,
+    DistanceDTO,
+    ExerciseDTO,
+    HeartRateDTO,
+    OxygenDTO,
+    SleepDTO,
+    StepDTO,
+)
 
-router = APIRouter(prefix="/v1/ingest", tags=["ingest"])
+logger = logging.getLogger("lifecoach")
 
-API_TOKEN = "capstone_token_0905"
-security = HTTPBearer()
+# 모든 ingest API는 Bearer 토큰이 필요하다. (예전엔 알약 API에만 걸려 있어
+# 누구나 아무 uid로 건강 데이터를 써 넣을 수 있었다.)
+router = APIRouter(prefix="/v1/ingest", tags=["ingest"], dependencies=[Depends(require_api_token)])
 
-def check_auth(credentials: HTTPAuthorizationCredentials = Security(security)):
-    if credentials.scheme.lower() != "bearer" or credentials.credentials != API_TOKEN:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+MAX_BATCH = 5000  # 한 번에 받을 최대 레코드 수 (대용량 요청으로 서버를 멈추게 하는 것 방지)
 
 
-# 🚶 Steps - ✅ Upsert 적용 완료
+def _upsert(
+    db: Session,
+    items: List[BaseModel],
+    model: Type,
+    key_fields: tuple,
+    date_of: Callable,
+):
+    """(uid + key_fields) 기준 upsert 후, 영향받은 (uid, 날짜)마다 일일 요약을 다시 계산한다."""
+    affected = set()
+    for item in items:
+        data = item.model_dump()
+        filters = [model.uid == item.uid] + [getattr(model, f) == data[f] for f in key_fields]
+        existing = db.query(model).filter(*filters).first()
+        if existing:
+            for k, v in data.items():
+                setattr(existing, k, v)
+        else:
+            db.add(model(**data))
+        affected.add((item.uid, date_of(item)))
+    db.flush()
+
+    for uid, d in affected:
+        daily_summary(db, uid, d, commit=False)
+    db.commit()
+    return {"ok": True, "received": len(items), "days_updated": len(affected)}
+
+
+Batch = lambda dto: conlist(dto, max_length=MAX_BATCH)  # noqa: E731
+
+
+# 🚶 Steps
 @router.post("/steps")
-def ingest_steps(data: List[StepDTO], db: Session = Depends(get_db)):
-    for item in data:
-        existing = (
-            db.query(StepData)
-            .filter(
-                StepData.uid == item.uid,
-                StepData.start_time == item.start_time,
-                StepData.end_time == item.end_time,
-            )
-            .first()
-        )
-        if existing:
-            existing.count = item.count
-        else:
-            db.add(StepData(**item.dict()))
-    db.commit()
-
-    if data:
-        if data:
-            from ..models.daliy_sum import daily_summary
-            processed = set()
-            for item in data:
-                d = item.start_time.date()
-                key = (item.uid, d)
-                if key not in processed:
-                    daily_summary(db, item.uid, d)
-                    processed.add(key)
-
-    return {"ok": True}
+def ingest_steps(data: Batch(StepDTO), db: Session = Depends(get_db)):
+    return _upsert(db, data, StepData, ("start_time", "end_time"), lambda i: i.start_time.date())
 
 
-def update_daily_heart_summary(db: Session, uid: str, target_date: date):
-    records = (
-        db.query(HeartRateData)
-        .filter(
-            HeartRateData.uid == uid,
-            HeartRateData.time >= f"{target_date} 00:00:00",
-            HeartRateData.time <= f"{target_date} 23:59:59"
-        )
-        .all()
-    )
-
-    if not records:
-        return
-
-    bpm_values = [r.bpm for r in records]
-    avg_bpm = sum(bpm_values) / len(bpm_values)
-    max_bpm = max(bpm_values)
-    min_bpm = min(bpm_values)
-
-    summary = (
-        db.query(DailySummary)
-        .filter(DailySummary.uid == uid, DailySummary.date == target_date)
-        .first()
-    )
-
-    if summary:
-        summary.avg_heart_rate = avg_bpm  # ✅ 여기선 평균만 저장 (원하면 min/max 컬럼도 추가 가능)
-    else:
-        summary = DailySummary(
-            uid=uid,
-            date=target_date,
-            avg_heart_rate=avg_bpm
-        )
-        db.add(summary)
-
-    db.commit()
-    print(f"🫀 {uid} {target_date} 심박수 집계 완료 → 평균: {avg_bpm:.2f}, 최대: {max_bpm}, 최소: {min_bpm}")
-
-
-# ❤️ Heart Rate - ✅ 중복방지 + 하루 요약 반영
+# ❤️ Heart Rate — 예전에는 첫 번째 항목 날짜만 요약에 반영돼 자정을 넘는 배치가 누락됐다.
 @router.post("/heartrate")
-def ingest_heartrates(data: List[HeartRateDTO], db: Session = Depends(get_db)):
-    for item in data:
-        existing = (
-            db.query(HeartRateData)
-            .filter(
-                HeartRateData.uid == item.uid,
-                HeartRateData.time == item.time
-            )
-            .first()
-        )
-        if existing:
-            existing.bpm = item.bpm
-        else:
-            db.add(HeartRateData(**item.dict()))
-    db.commit()
-
-    if data:
-        uid = data[0].uid
-        today = data[0].time.date()
-        update_daily_heart_summary(db, uid, today)
-
-    return {"ok": True}
+def ingest_heartrates(data: Batch(HeartRateDTO), db: Session = Depends(get_db)):
+    return _upsert(db, data, HeartRateData, ("time",), lambda i: i.time.date())
 
 
 # 📏 Distance
 @router.post("/distance")
-def ingest_distance(data: List[DistanceDTO], db: Session = Depends(get_db)):
-    for item in data:
-        existing = (
-            db.query(DistanceData)
-            .filter(
-                DistanceData.uid == item.uid,
-                DistanceData.start_time == item.start_time,
-                DistanceData.end_time == item.end_time,
-            )
-            .first()
-        )
-        if existing:
-            existing.distance = item.distance
-        else:
-            db.add(DistanceData(**item.dict()))
-    db.commit()
-    if data:
-        from ..models.daliy_sum import daily_summary
-        processed = set()
-        for item in data:
-            d = item.start_time.date()
-            key = (item.uid, d)
-            if key not in processed:
-                daily_summary(db, item.uid, d)
-                processed.add(key)
-    return {"ok": True}
+def ingest_distance(data: Batch(DistanceDTO), db: Session = Depends(get_db)):
+    return _upsert(db, data, DistanceData, ("start_time", "end_time"), lambda i: i.start_time.date())
 
 
 # 🔥 Calories
 @router.post("/calories")
-def ingest_calories(data: List[CaloriesDTO], db: Session = Depends(get_db)):
-    for item in data:
-        existing = (
-            db.query(CaloriesData)
-            .filter(
-                CaloriesData.uid == item.uid,
-                CaloriesData.start_time == item.start_time,
-                CaloriesData.end_time == item.end_time,
-            )
-            .first()
-        )
-        if existing:
-            existing.calories_kcal = item.calories_kcal
-        else:
-            db.add(CaloriesData(**item.dict()))
-    db.commit()
-    if data:
-        from ..models.daliy_sum import daily_summary
-        processed = set()
-        for item in data:
-            d = item.start_time.date()
-            key = (item.uid, d)
-            if key not in processed:
-                daily_summary(db, item.uid, d)
-                processed.add(key)
-
-    return {"ok": True}
+def ingest_calories(data: Batch(CaloriesDTO), db: Session = Depends(get_db)):
+    return _upsert(db, data, CaloriesData, ("start_time", "end_time"), lambda i: i.start_time.date())
 
 
-# 😴 Sleep
+# 😴 Sleep — 수면은 “끝난 날짜” 기준
 @router.post("/sleep")
-def ingest_sleep(data: List[SleepDTO], db: Session = Depends(get_db)):
-    for item in data:
-        existing = (
-            db.query(SleepData)
-            .filter(
-                SleepData.uid == item.uid,
-                SleepData.start_time == item.start_time,
-                SleepData.end_time == item.end_time,
-            )
-            .first()
-        )
-        if existing:
-            existing.title = item.title
-        else:
-            db.add(SleepData(**item.dict()))
-    db.commit()
-    if data:
-        from ..models.daliy_sum import daily_summary
-        processed = set()
-        for item in data:
-            d = item.end_time.date()  # 수면은 “끝난 날짜” 기준
-            key = (item.uid, d)
-            if key not in processed:
-                daily_summary(db, item.uid, d)
-                processed.add(key)
-
-    return {"ok": True}
+def ingest_sleep(data: Batch(SleepDTO), db: Session = Depends(get_db)):
+    return _upsert(db, data, SleepData, ("start_time", "end_time"), lambda i: i.end_time.date())
 
 
 # 🏃 Exercise
 @router.post("/exercise")
-def ingest_exercise(data: List[ExerciseDTO], db: Session = Depends(get_db)):
-    for item in data:
-        existing = (
-            db.query(ExerciseData)
-            .filter(
-                ExerciseData.uid == item.uid,
-                ExerciseData.start_time == item.start_time,
-                ExerciseData.end_time == item.end_time,
-            )
-            .first()
-        )
-        if existing:
-            existing.exercise_type = item.exercise_type
-        else:
-            db.add(ExerciseData(**item.dict()))
-    db.commit()
-    if data:
-        from ..models.daliy_sum import daily_summary
-        processed = set()
-        for item in data:
-            d = item.start_time.date()
-            key = (item.uid, d)
-            if key not in processed:
-                daily_summary(db, item.uid, d)
-                processed.add(key)
-
-    return {"ok": True}
+def ingest_exercise(data: Batch(ExerciseDTO), db: Session = Depends(get_db)):
+    return _upsert(db, data, ExerciseData, ("start_time", "end_time"), lambda i: i.start_time.date())
 
 
 # 🩸 Oxygen
 @router.post("/oxygen")
-def ingest_oxygen(data: List[OxygenDTO], db: Session = Depends(get_db)):
-    for item in data:
-        existing = (
-            db.query(OxygenData)
-            .filter(
-                OxygenData.uid == item.uid,
-                OxygenData.time == item.time
-            )
-            .first()
-        )
-        if existing:
-            existing.percentage = item.percentage
-        else:
-            db.add(OxygenData(**item.dict()))
-    db.commit()
-    if data:
-        from ..models.daliy_sum import daily_summary
-        processed = set()
-        for item in data:
-            d = item.time.date()
-            key = (item.uid, d)
-            if key not in processed:
-                daily_summary(db, item.uid, d)
-                processed.add(key)
+def ingest_oxygen(data: Batch(OxygenDTO), db: Session = Depends(get_db)):
+    return _upsert(db, data, OxygenData, ("time",), lambda i: i.time.date())
 
-    return {"ok": True}
 
-#--------------------------------------------
+# --------------------------------------------
 # 💊 Pill Image + LLM 분석
+
+ALLOWED_IMAGE_FORMATS = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "HEIF": ".heic", "MPO": ".jpg"}
+Image.MAX_IMAGE_PIXELS = 40_000_000  # 압축폭탄(decompression bomb) 방지
+
+
+def _pill_to_dict(p: PillResult) -> dict:
+    # image_path(서버 내부 경로)는 응답에 넣지 않는다.
+    return {
+        "id": p.id,
+        "uid": p.uid,
+        "pill_name": p.pill_name,
+        "appearance": p.appearance,
+        "main_usage": p.main_usage,
+        "warning": p.warning,
+        "extra_advice": p.extra_advice,
+        "created_at": p.created_at,
+    }
+
+
 @router.post("/pill_image")
 async def ingest_pill_image(
-    uid: str = Form(...),                   # 프론트에서 form-data 로 넘김
+    uid: str = Form(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    _auth: None = Depends(check_auth),
 ):
-    # 1) 파일 검증
-    if not file.content_type.startswith("image/"):
+    validate_uid(uid)
+
+    # 1) 크기 제한을 지키며 읽기
+    content = await file.read(config.MAX_UPLOAD_BYTES + 1)
+    if len(content) > config.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="이미지가 너무 큽니다.")
+    if not content:
+        raise HTTPException(status_code=400, detail="빈 파일입니다.")
+
+    # 2) Content-Type 헤더가 아니라 실제 내용으로 이미지인지 검증
+    try:
+        with Image.open(BytesIO(content)) as img:
+            fmt = img.format
+            img.verify()
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError):
         raise HTTPException(status_code=400, detail="이미지 파일만 업로드 가능합니다.")
+    if fmt not in ALLOWED_IMAGE_FORMATS:
+        raise HTTPException(status_code=400, detail="지원하지 않는 이미지 형식입니다.")
 
-    # 2) 저장 경로 준비
-    upload_dir = "pill_uploads"
-    os.makedirs(upload_dir, exist_ok=True)
-
-    # 파일명 유니크하게
-    ext = os.path.splitext(file.filename)[1]
-    filename = f"{uid}_{uuid.uuid4().hex}{ext}"
-    save_path = os.path.join(upload_dir, filename)
-
-    # 3) 실제 파일 저장
+    # 3) 파일명은 서버가 정한다 (사용자 입력 파일명/uid를 경로에 쓰지 않음)
+    os.makedirs(config.PILL_UPLOAD_DIR, exist_ok=True)
+    save_path = os.path.join(config.PILL_UPLOAD_DIR, f"{uuid.uuid4().hex}{ALLOWED_IMAGE_FORMATS[fmt]}")
     with open(save_path, "wb") as f:
-        content = await file.read()
         f.write(content)
 
-    # 4) LLM 호출해서 분석
-    llm_result = analyze_pill_image_llm(save_path)
+    # 4) LLM 호출 (블로킹 네트워크 호출이므로 이벤트 루프를 막지 않게 스레드풀에서)
+    try:
+        llm_result = await run_in_threadpool(analyze_pill_image_llm, save_path)
+    except Exception:
+        logger.exception("pill analysis failed")
+        llm_result = {"error": "analysis_failed"}
 
-    # 만약 API 키 문제나 오류면 바로 반환 (DB는 안 남기고)
-    if "error" in llm_result:
-        return {
-            "ok": False,
-            "uid": uid,
-            "image_path": save_path,
-            "llm_error": llm_result.get("error"),
-            "raw": llm_result.get("raw"),
-        }
+    if not isinstance(llm_result, dict) or "error" in llm_result:
+        try:
+            os.remove(save_path)
+        except OSError:
+            pass
+        err = llm_result.get("error") if isinstance(llm_result, dict) else "invalid_response"
+        return {"ok": False, "uid": uid, "llm_error": err}
 
-    # 5) DB에 PillResult 저장
+    def _s(key, limit=2000):
+        v = llm_result.get(key)
+        return str(v)[:limit] if v is not None else None
+
     pill = PillResult(
         uid=uid,
         image_path=save_path,
-        pill_name=llm_result.get("pill_name"),
-        appearance=llm_result.get("appearance"),
-        main_usage=llm_result.get("main_usage"),
-        warning=llm_result.get("warning"),
-        extra_advice=llm_result.get("extra_advice"),
-        info_json=json.dumps(llm_result, ensure_ascii=False),
+        pill_name=_s("pill_name", 255),
+        appearance=_s("appearance"),
+        main_usage=_s("main_usage"),
+        warning=_s("warning"),
+        extra_advice=_s("extra_advice"),
+        info_json=json.dumps(llm_result, ensure_ascii=False)[:10000],
     )
     db.add(pill)
     db.commit()
     db.refresh(pill)
 
-    # 6) 프론트로 결과 반환
-    return {
-        "ok": True,
-        "id": pill.id,
-        "uid": pill.uid,
-        "image_path": pill.image_path,
-        "pill_name": pill.pill_name,
-        "appearance": pill.appearance,
-        "main_usage": pill.main_usage,
-        "warning": pill.warning,
-        "extra_advice": pill.extra_advice,
-        "created_at": pill.created_at,
-    }
+    return {"ok": True, **_pill_to_dict(pill)}
+
 
 # 💊 Pill results 조회 API
 @router.get("/pill_list")
-def get_pill_list(uid: str, db: Session = Depends(get_db), _auth: None = Depends(check_auth)):
+def get_pill_list(uid: str = Depends(uid_query), db: Session = Depends(get_db)):
     results = (
         db.query(PillResult)
         .filter(PillResult.uid == uid)
-        .order_by(PillResult.created_at.desc())
+        .order_by(PillResult.created_at.desc(), PillResult.id.desc())
         .all()
     )
+    return [_pill_to_dict(r) for r in results]
 
-    return [
-        {
-            "id": r.id,
-            "image_path": r.image_path,
-            "pill_name": r.pill_name,
-            "appearance": r.appearance,
-            "main_usage": r.main_usage,
-            "warning": r.warning,
-            "extra_advice": r.extra_advice,
-            "created_at": r.created_at,
-        }
-        for r in results
-    ]
 
-# 💊 Pill Result 삭제 API
+# 💊 Pill Result 삭제 API — 본인(uid) 기록만 삭제 가능
 @router.delete("/pill/{pill_id}")
-def delete_pill_result(
-    pill_id: int,
-    db: Session = Depends(get_db),
-    _auth: None = Depends(check_auth)
-):
-    record = db.query(PillResult).filter(PillResult.id == pill_id).first()
-
+def delete_pill_result(pill_id: int, uid: str = Depends(uid_query), db: Session = Depends(get_db)):
+    record = db.query(PillResult).filter(PillResult.id == pill_id, PillResult.uid == uid).first()
     if not record:
         raise HTTPException(status_code=404, detail="삭제할 데이터가 없습니다.")
 
-    # 이미지 파일도 같이 삭제
-    if record.image_path and os.path.exists(record.image_path):
-        try:
-            os.remove(record.image_path)
-        except:
-            pass  # 파일 삭제 실패해도 DB 삭제는 진행
-
+    image_path = record.image_path
+    db.query(PillDose).filter(PillDose.pill_id == pill_id).delete()  # SQLite는 FK CASCADE가 기본 꺼져 있음
     db.delete(record)
     db.commit()
+
+    # 업로드 폴더 안의 파일만 지운다
+    upload_root = os.path.realpath(config.PILL_UPLOAD_DIR)
+    if image_path and os.path.realpath(image_path).startswith(upload_root + os.sep):
+        try:
+            os.remove(image_path)
+        except OSError:
+            pass
 
     return {"ok": True, "deleted_id": pill_id}

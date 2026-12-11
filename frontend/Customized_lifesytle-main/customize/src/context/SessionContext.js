@@ -1,92 +1,85 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-const STORAGE_KEY = 'lifecoach.session.v1';
+// 이 기기에 저장되는 앱 상태.
+//  role: 'self'(내 건강 보기) | 'guardian'(가족 돌보기)
+//  people: 볼 수 있는 사람 목록 [{ uid, nickname }]
+//  activeUid: 지금 보고 있는 사람
+//  largeText: 큰 글씨 모드
+const STORAGE_KEY = 'lifecoach.session.v2';
+const EMPTY = { role: null, people: [], activeUid: null, largeText: false };
+
 const SessionContext = createContext(null);
 
-function loadInitialState() {
+function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) return { ...EMPTY, ...JSON.parse(raw) };
   } catch {
-    // localStorage 접근 불가(프라이빗 모드 등) 시 기본값으로 진행
+    // 저장소 접근 불가(프라이빗 모드 등) → 기본값
   }
-  return { guardians: [], users: [], selectedUser: null, isLoggedIn: false };
+  return EMPTY;
 }
 
 export function SessionProvider({ children }) {
-  const [state, setState] = useState(loadInitialState);
+  const [state, setState] = useState(load);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
-      // 저장 실패는 무시 (세션 유지가 안 될 뿐 앱 동작에는 지장 없음)
+      // 무시
     }
   }, [state]);
 
-  const findByUid = useCallback(
-    (uid) =>
-      state.guardians.find((g) => g.uid === uid) ||
-      state.users.find((u) => u.uid === uid) ||
-      null,
-    [state.guardians, state.users]
-  );
+  useEffect(() => {
+    document.documentElement.classList.toggle('large-text', !!state.largeText);
+  }, [state.largeText]);
 
-  const registerGuardian = useCallback((uid) => {
-    setState((s) => ({
-      ...s,
-      guardians: [...s.guardians, { uid, nickname: uid }],
-      isLoggedIn: true,
-    }));
+  const start = useCallback((role, uid, nickname) => {
+    setState((s) => ({ ...s, role, people: [{ uid, nickname }], activeUid: uid }));
   }, []);
 
-  const registerUser = useCallback((uid) => {
-    const newUser = { uid, nickname: uid };
-    setState((s) => ({
-      ...s,
-      users: [...s.users, newUser],
-      selectedUser: newUser,
-      isLoggedIn: true,
-    }));
-    return newUser;
-  }, []);
-
-  const upsertUser = useCallback((uid, nickname) => {
+  const addPerson = useCallback((uid, nickname) => {
     setState((s) => {
-      const idx = s.users.findIndex((u) => u.uid === uid);
-      const users =
-        idx !== -1
-          ? s.users.map((u, i) => (i === idx ? { ...u, nickname } : u))
-          : [...s.users, { uid, nickname }];
-      return { ...s, users };
+      const exists = s.people.some((p) => p.uid === uid);
+      const people = exists
+        ? s.people.map((p) => (p.uid === uid ? { ...p, nickname } : p))
+        : [...s.people, { uid, nickname }];
+      return { ...s, people, activeUid: uid };
     });
   }, []);
 
-  const setSelectedUser = useCallback((user) => {
-    setState((s) => ({ ...s, selectedUser: user }));
+  const renamePerson = useCallback((uid, nickname) => {
+    setState((s) => ({ ...s, people: s.people.map((p) => (p.uid === uid ? { ...p, nickname } : p)) }));
   }, []);
 
-  const login = useCallback((asGuardian) => {
-    setState((s) => ({ ...s, isLoggedIn: true, selectedUser: asGuardian ? null : s.selectedUser }));
+  const removePerson = useCallback((uid) => {
+    setState((s) => {
+      const people = s.people.filter((p) => p.uid !== uid);
+      const activeUid = s.activeUid === uid ? people[0]?.uid ?? null : s.activeUid;
+      return { ...s, people, activeUid };
+    });
   }, []);
 
-  const logout = useCallback(() => {
-    setState((s) => ({ ...s, isLoggedIn: false, selectedUser: null }));
-  }, []);
+  const setActive = useCallback((uid) => setState((s) => ({ ...s, activeUid: uid })), []);
+  const setLargeText = useCallback((on) => setState((s) => ({ ...s, largeText: on })), []);
+  const logout = useCallback(() => setState((s) => ({ ...EMPTY, largeText: s.largeText })), []);
 
-  const value = useMemo(
-    () => ({
+  const value = useMemo(() => {
+    const active = state.people.find((p) => p.uid === state.activeUid) || state.people[0] || null;
+    return {
       ...state,
-      findByUid,
-      registerGuardian,
-      registerUser,
-      upsertUser,
-      setSelectedUser,
-      login,
+      active,
+      isReady: !!state.role && !!active,
+      start,
+      addPerson,
+      renamePerson,
+      removePerson,
+      setActive,
+      setLargeText,
       logout,
-    }),
-    [state, findByUid, registerGuardian, registerUser, upsertUser, setSelectedUser, login, logout]
-  );
+    };
+  }, [state, start, addPerson, renamePerson, removePerson, setActive, setLargeText, logout]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
