@@ -43,7 +43,7 @@ function MediInfoPage() {
     if (!window.confirm('이 약 정보를 삭제하시겠습니까?')) return;
 
     try {
-      await deletePill(id);
+      await deletePill(uid, id);
       await loadList();
     } catch (err) {
       console.error('삭제 실패:', err);
@@ -80,6 +80,7 @@ function MediInfoPage() {
                     <td className="medi-name">{m.pill_name ?? `약 ${idx + 1}`}</td>
 
                     <td className="medi-info">
+                      {m.appearance && m.appearance !== 'unknown' && <div className="pill-appearance">모양: {m.appearance}</div>}
                       {m.main_usage && <div className="pill-main-usage">효능: {m.main_usage}</div>}
                       {m.warning && <div className="pill-warning">주의: {m.warning}</div>}
                     </td>
@@ -93,6 +94,7 @@ function MediInfoPage() {
                 ))}
               </tbody>
             </table>
+            <p className="medi-disclaimer">※ AI가 사진으로 추정한 참고용 정보입니다. 정확한 복용법은 의사·약사와 상담하세요.</p>
           </div>
         )}
       </div>

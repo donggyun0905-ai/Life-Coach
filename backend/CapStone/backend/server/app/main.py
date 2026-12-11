@@ -1,24 +1,48 @@
 # app/main.py
 
+import logging
 import os
-import uvicorn
-from fastapi import FastAPI
-from .routers import ingest, view, data, fcm
-from fastapi.middleware.cors import CORSMiddleware
-from .schemas.database import engine
-from .models import health
-from .routers import Ai_api
-from .routers import ingest
-app = FastAPI()
 
-# CORS 설정 (웹 프론트와 통신 시 필수)
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+
+from .core import config
+from .models import fcm as _fcm_models  # noqa: F401  (테이블 등록용)
+from .models import health
+from .models import pill as _pill_models  # noqa: F401
+from .routers import Ai_api, data, fcm, ingest, meds, view
+from .schemas.database import engine
+
+logging.basicConfig(level=logging.INFO)
+
+app = FastAPI(
+    title="Life Coach API",
+    docs_url="/docs" if config.ENABLE_DOCS else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if config.ENABLE_DOCS else None,
+)
+
+# CORS — 허용 Origin은 ALLOWED_ORIGINS 환경변수로 지정.
+# (예전 설정 allow_origins=["*"] + allow_credentials=True 는 모든 사이트를 허용하는 조합이었다.)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # 개발 중엔 모든 도메인 허용
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=config.ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-DEVICE-TOKEN"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Cache-Control", "no-store")  # 건강 데이터는 캐시하지 않는다
+    return response
+
 
 # 라우터 등록
 app.include_router(ingest.router)
@@ -26,16 +50,22 @@ app.include_router(view.router)
 app.include_router(data.router)
 app.include_router(fcm.router)
 app.include_router(Ai_api.router)
+app.include_router(meds.router)
 
-# DB 테이블 생성 (초기 1회)
+# DB 테이블 생성 (없는 테이블만 만든다)
 health.Base.metadata.create_all(bind=engine)
 
-# 루트
+
 @app.get("/")
 def root():
     return {"msg": "Health API Server running!"}
 
-# 서버 실행
+
+@app.get("/health")
+def healthcheck():
+    return {"ok": True}
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
-    uvicorn.run("app.main:app", host="0.0.0.0", port=port, reload=True)
+    uvicorn.run("app.main:app", host="0.0.0.0", port=port, reload=os.environ.get("RELOAD") == "1")

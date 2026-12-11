@@ -2,9 +2,9 @@
 
 import os
 import json
-from dotenv import load_dotenv
 from PIL import Image
-import google.generativeai as genai
+
+from ..core.config import GEMINI_MODEL
 
 
 def analyze_pill_image_llm(image_path: str) -> dict:
@@ -21,15 +21,16 @@ def analyze_pill_image_llm(image_path: str) -> dict:
     }
     실패 시: {"error": "...", "raw": "..."} 형태로 리턴
     """
-    load_dotenv()
     api_key = os.getenv("GOOGLE_API_KEY")
     if not api_key:
-        return {"error": "no_api_key", "raw": "GOOGLE_API_KEY not set"}
+        return {"error": "no_api_key"}
+
+    import google.generativeai as genai  # 무거운 의존성이라 실제 사용할 때만 로드
 
     genai.configure(api_key=api_key)
 
-    # 너가 현재 쓰는 모델 이름에 맞게 조정 가능 (gemini-1.5-flash / 2.0-flash 등)
-    model = genai.GenerativeModel("gemini-3.6-flash")
+    # 모델은 GEMINI_MODEL 환경변수로 교체 가능
+    model = genai.GenerativeModel(GEMINI_MODEL)
 
     # 이미지 열기
     img = Image.open(image_path).convert("RGB")
@@ -53,9 +54,11 @@ def analyze_pill_image_llm(image_path: str) -> dict:
 모르는 정보는 'unknown' 이라고 작성하세요.
 """
 
-    response = model.generate_content([system_prompt, img])
-
-    text = (response.text or "").strip()
+    try:
+        response = model.generate_content([system_prompt, img], request_options={"timeout": 60})
+        text = (response.text or "").strip()
+    except Exception as e:  # 네트워크/쿼터/안전필터 등
+        return {"error": f"llm_call_failed: {type(e).__name__}"}
 
     # ```json ... ``` 같은 거 제거
     cleaned = (
@@ -66,7 +69,8 @@ def analyze_pill_image_llm(image_path: str) -> dict:
 
     try:
         data = json.loads(cleaned)
-        return data
     except Exception:
-        # JSON 파싱 실패 시 원문도 같이 반환
-        return {"error": "json_parse_failed", "raw": text}
+        return {"error": "json_parse_failed"}
+    if not isinstance(data, dict):
+        return {"error": "json_parse_failed"}
+    return data

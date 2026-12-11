@@ -1,15 +1,17 @@
 // 백엔드 서버 주소 + 인증 토큰을 한 곳에서 관리한다.
-// (이전에는 컴포넌트 7~8곳에 이 값이 그대로 복붙되어 있었다.)
-// .env / .env.local 의 REACT_APP_API_BASE_URL로 로컬 백엔드와 배포 백엔드를 전환한다.
-export const BASE_URL = process.env.REACT_APP_API_BASE_URL || 'https://capstone-lozi.onrender.com';
-const API_TOKEN = 'capstone_token_0905';
-
-export function withDeviceToken(uid) {
-  return { 'X-DEVICE-TOKEN': uid };
-}
+// .env / .env.local 의 REACT_APP_API_BASE_URL, REACT_APP_API_TOKEN 으로 설정한다.
+//
+// ⚠️ REACT_APP_* 값은 빌드 결과(JS 번들)에 그대로 들어가므로 "비밀"이 아니다.
+//    이 토큰은 무작위 스캐너를 막는 1차 방어선일 뿐이고, 실제 사용자 인증(로그인)은 별도로 필요하다.
+export const BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://localhost:8000';
+const API_TOKEN = process.env.REACT_APP_API_TOKEN || 'local-dev-token';
 
 export function withBearer() {
   return { Authorization: `Bearer ${API_TOKEN}` };
+}
+
+export function withDeviceToken(uid) {
+  return { ...withBearer(), 'X-DEVICE-TOKEN': uid };
 }
 
 /**

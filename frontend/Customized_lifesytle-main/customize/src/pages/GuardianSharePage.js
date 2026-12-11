@@ -1,16 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import AppHeader from '../components/AppHeader';
 import CloseButton from '../components/CloseButton';
 import { useSession } from '../context/SessionContext';
-import { getPillList, deletePill } from '../api/pill';
-import { getMe, getMeSummary } from '../api/health';
+import { getPillList, deletePill, getDoses, setDose } from '../api/pill';
+import { getAlerts, getTodaySummary } from '../api/health';
 import './GuardianSharePage.css';
 
 function GuardianSharePage() {
   const { selectedUser } = useSession();
-  const nickname = selectedUser?.nickname || '홍길동';
+  const uid = selectedUser?.uid;
+  const nickname = selectedUser?.nickname || '사용자';
 
-  const [heart, setHeart] = useState(null);
+  const [alertInfo, setAlertInfo] = useState(null);
   const [summary, setSummary] = useState(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState(null);
@@ -19,33 +20,36 @@ function GuardianSharePage() {
   const [pillLoading, setPillLoading] = useState(false);
   const [pillError, setPillError] = useState(null);
 
-  const loadPillList = async (uid) => {
+  const loadPillList = useCallback(async () => {
     if (!uid) return;
     try {
       setPillLoading(true);
       setPillError(null);
 
-      const data = await getPillList(uid);
-      const withFlags = (data || []).map((p) => ({
-        ...p,
-        morning: false,
-        noon: false,
-        night: false,
-      }));
-      setPillList(withFlags);
+      // 약 목록 + 오늘 복약 체크 현황(서버 저장)을 함께 불러온다
+      const [data, doseRes] = await Promise.all([getPillList(uid), getDoses(uid).catch(() => null)]);
+      const doses = doseRes?.doses || {};
+      setPillList(
+        (data || []).map((p) => ({
+          ...p,
+          morning: !!doses[p.id]?.morning,
+          noon: !!doses[p.id]?.noon,
+          night: !!doses[p.id]?.night,
+        }))
+      );
     } catch (err) {
       console.error('복약 리스트 불러오기 실패:', err);
       setPillError(err.message);
     } finally {
       setPillLoading(false);
     }
-  };
+  }, [uid]);
 
   const deleteItem = async (id) => {
     if (!window.confirm('이 복약 기록을 삭제하시겠습니까?')) return;
     try {
-      await deletePill(id);
-      await loadPillList(selectedUser?.uid);
+      await deletePill(uid, id);
+      await loadPillList();
     } catch (err) {
       console.error('복약 기록 삭제 실패:', err);
       alert('삭제에 실패했습니다.');
@@ -53,23 +57,13 @@ function GuardianSharePage() {
   };
 
   useEffect(() => {
-    if (!selectedUser?.uid) return;
+    if (!uid) return;
 
-    const fetchHeartRate = async () => {
+    const fetchAlerts = async () => {
       try {
-        const end = '2025-10-11T16:15:00'; // 테스트용
-        const start = '2025-10-11T16:00:00'; // 테스트용
-
-        const json = await getMe(selectedUser.uid, 'heart_rate', start, end);
-        if (!json.data || json.data.length === 0) {
-          setHeart(null);
-          return;
-        }
-
-        const latest = json.data.reduce((a, b) => (a.id > b.id ? a : b));
-        setHeart(latest.bpm);
+        setAlertInfo(await getAlerts(uid));
       } catch (err) {
-        console.error('심박수 불러오기 실패:', err);
+        console.error('건강 알림 불러오기 실패:', err);
       }
     };
 
@@ -77,16 +71,8 @@ function GuardianSharePage() {
       try {
         setSummaryLoading(true);
         setSummaryError(null);
-
-        const dateStr = '2025-11-10'; // 테스트용
-        const json = await getMeSummary(selectedUser.uid, dateStr, dateStr);
-
-        if (!json.summary || json.summary.length === 0) {
-          setSummary(null);
-          return;
-        }
-
-        setSummary(json.summary[0]);
+        const json = await getTodaySummary(uid);
+        setSummary(json?.has_summary ? json : null);
       } catch (err) {
         console.error('요약 데이터 불러오기 실패:', err);
         setSummaryError(err.message);
@@ -95,20 +81,32 @@ function GuardianSharePage() {
       }
     };
 
-    fetchHeartRate();
+    fetchAlerts();
     fetchSummary();
-    loadPillList(selectedUser.uid);
-  }, [selectedUser]);
+    loadPillList();
 
-  let level = 'none';
-  if (heart !== null) {
-    if (heart >= 55 && heart <= 100) level = 'health';
-    else if ((heart >= 45 && heart < 55) || (heart > 100 && heart <= 130)) level = 'warn';
-    else level = 'danger';
-  }
+    // 보호자 화면은 켜두고 보는 경우가 많으므로 5분마다 알림 갱신
+    const timer = setInterval(fetchAlerts, 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [uid, loadPillList]);
 
-  const toggleDose = (id, field) => {
-    setPillList((prev) => prev.map((p) => (p.id === id ? { ...p, [field]: !p[field] } : p)));
+  const LEVEL_MAP = { normal: 'health', warn: 'warn', danger: 'danger' };
+  const level = LEVEL_MAP[alertInfo?.level] || 'none';
+  const heart = alertInfo?.latest_heart_rate?.bpm ?? null;
+
+  const toggleDose = async (id, field) => {
+    const target = pillList.find((p) => p.id === id);
+    if (!target) return;
+    const next = !target[field];
+    // 낙관적 업데이트 후 실패하면 되돌린다
+    setPillList((prev) => prev.map((p) => (p.id === id ? { ...p, [field]: next } : p)));
+    try {
+      await setDose(uid, id, field, next);
+    } catch (err) {
+      console.error('복약 체크 저장 실패:', err);
+      setPillList((prev) => prev.map((p) => (p.id === id ? { ...p, [field]: !next } : p)));
+      alert('복약 체크를 저장하지 못했습니다.');
+    }
   };
 
   return (
@@ -130,9 +128,9 @@ function GuardianSharePage() {
         ) : summary ? (
           <div className="summary-text">
             <p>📊 오늘 걸음 수: {summary.steps?.toLocaleString()} 보</p>
-            <p>🫀 평균 심박수: {summary.avg_heart_rate} bpm</p>
-            <p>😴 수면 시간: {summary.sleep_minutes} 분</p>
-            <p>🔥 소모 칼로리: {summary.calories_kcal} kcal</p>
+            <p>🫀 평균 심박수: {summary.avg_heart_rate != null ? Math.round(summary.avg_heart_rate) : '-'} bpm</p>
+            <p>😴 수면 시간: {summary.sleep_minutes ?? '-'} 분</p>
+            <p>🔥 소모 칼로리: {summary.calories_kcal != null ? Math.round(summary.calories_kcal) : '-'} kcal</p>
           </div>
         ) : (
           <p className="summary-text">오늘 기록된 건강 데이터가 없습니다.</p>
@@ -156,6 +154,17 @@ function GuardianSharePage() {
           <div className="icon-danger">🚨</div>
           <div className="danger-label">위험</div>
         </div>
+
+        {heart !== null && <p className="summary-text">최근 심박수: {Math.round(heart)} bpm</p>}
+        {alertInfo?.alerts?.length > 0 && (
+          <ul className="alert-messages">
+            {alertInfo.alerts.map((a, i) => (
+              <li key={i} className={`alert-msg ${a.level}`}>
+                {a.message}
+              </li>
+            ))}
+          </ul>
+        )}
       </aside>
 
       <section className="med-status">

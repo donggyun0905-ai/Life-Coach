@@ -81,3 +81,9 @@
 .medi-delete:hover {
   opacity: 0.9;
 }
+
+.medi-disclaimer {
+  margin-top: 12px;
+  font-size: 0.85rem;
+  color: #666;
+}

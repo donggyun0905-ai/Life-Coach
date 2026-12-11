@@ -1,43 +1,36 @@
 # app/routers/view.py
+#
+# 🔒 전체 사용자 원시 데이터 덤프 — 디버깅용 관리자 API.
+# 예전엔 인증 없이 열려 있어 모든 사람의 건강 데이터가 그대로 노출됐다.
+# 이제 X-ADMIN-TOKEN 헤더(= ADMIN_TOKEN 환경변수)가 있어야만 동작하고,
+# ADMIN_TOKEN 이 설정돼 있지 않으면 항상 403 이다.
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from ..schemas.database import get_db
+
+from ..core.security import require_admin
 from ..models import health
+from ..schemas.database import get_db
 
-router = APIRouter(prefix="/v1/view", tags=["view"])
+router = APIRouter(prefix="/v1/view", tags=["admin"], dependencies=[Depends(require_admin)])
 
-# 👣 걸음 수 조회
-@router.get("/steps")
-def get_steps(db: Session = Depends(get_db)):
-    return db.query(health.StepData).all()
+_MODELS = {
+    "steps": health.StepData,
+    "heartrates": health.HeartRateData,
+    "distances": health.DistanceData,
+    "calories": health.CaloriesData,
+    "sleeps": health.SleepData,
+    "exercises": health.ExerciseData,
+    "oxygens": health.OxygenData,
+}
 
-# 🧠 심박수 조회
-@router.get("/heartrates")
-def get_heartrates(db: Session = Depends(get_db)):
-    return db.query(health.HeartRateData).all()
 
-# 🏃 거리 조회
-@router.get("/distances")
-def get_distances(db: Session = Depends(get_db)):
-    return db.query(health.DistanceData).all()
+def _make(model):
+    def handler(limit: int = Query(500, ge=1, le=5000), db: Session = Depends(get_db)):
+        return db.query(model).order_by(model.id.desc()).limit(limit).all()
 
-# 🔥 칼로리 조회
-@router.get("/calories")
-def get_calories(db: Session = Depends(get_db)):
-    return db.query(health.CaloriesData).all()
+    return handler
 
-# 😴 수면 조회
-@router.get("/sleeps")
-def get_sleeps(db: Session = Depends(get_db)):
-    return db.query(health.SleepData).all()
 
-# 💪 운동 조회
-@router.get("/exercises")
-def get_exercises(db: Session = Depends(get_db)):
-    return db.query(health.ExerciseData).all()
-
-# 🫁 산소포화도 조회
-@router.get("/oxygens")
-def get_oxygens(db: Session = Depends(get_db)):
-    return db.query(health.OxygenData).all()
+for _name, _model in _MODELS.items():
+    router.add_api_route(f"/{_name}", _make(_model), methods=["GET"], name=f"view_{_name}")

@@ -14,6 +14,7 @@ import AppHeader from '../components/AppHeader';
 import CloseButton from '../components/CloseButton';
 import { useSession } from '../context/SessionContext';
 import { getMeSummary } from '../api/health';
+import { toLocalDateString } from '../utils/date';
 import './CheckDataPage.css';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend);
@@ -45,8 +46,8 @@ function CheckDataPage() {
       return;
     }
 
-    const inputDate = new Date(`${year}-${month}-${day}`);
-    if (isNaN(inputDate)) {
+    const inputDate = new Date(Number(year), Number(month) - 1, Number(day));
+    if (isNaN(inputDate) || inputDate.getDate() !== Number(day)) {
       setErrorMsg('올바른 날짜를 입력하세요');
       setChartData(null);
       return;
@@ -54,8 +55,8 @@ function CheckDataPage() {
 
     // 시작 날짜는 그 달의 첫날
     const startDate = new Date(inputDate.getFullYear(), inputDate.getMonth(), 1);
-    const startISO = startDate.toISOString().split('T')[0];
-    const endISO = inputDate.toISOString().split('T')[0];
+    const startISO = toLocalDateString(startDate);
+    const endISO = toLocalDateString(inputDate);
 
     const metric = METRICS.find((m) => m.key === metricKey);
     if (!metric) {

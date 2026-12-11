@@ -6,21 +6,35 @@
     android:id="@+id/main"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:padding="24dp"
     tools:context=".MainActivity">
 
-    <!-- 버튼 하나 추가 -->
-    <Button
-        android:id="@+id/btn_request_permission"
+    <!-- 이 기기의 uid: 웹에서 이 값으로 사용자를 등록한다. 길게 누르면 복사 -->
+    <TextView
+        android:id="@+id/tv_uid"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="걸음 수 권한 요청"
+        android:textIsSelectable="true"
+        android:textSize="16sp"
+        android:gravity="center"
         app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintBottom_toTopOf="@id/btn_sync_now"
+        app:layout_constraintBottom_toTopOf="@id/btn_request_permission"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintVertical_chainStyle="packed" />
 
-    <!-- 테스트용: WorkManager 15분 대기 없이 즉시 동기화 -->
+    <Button
+        android:id="@+id/btn_request_permission"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:text="건강 데이터 권한 요청"
+        app:layout_constraintTop_toBottomOf="@id/tv_uid"
+        app:layout_constraintBottom_toTopOf="@id/btn_sync_now"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- WorkManager 15분 대기 없이 즉시 동기화 -->
     <Button
         android:id="@+id/btn_sync_now"
         android:layout_width="wrap_content"
@@ -28,6 +42,16 @@
         android:layout_marginTop="16dp"
         android:text="지금 동기화"
         app:layout_constraintTop_toBottomOf="@id/btn_request_permission"
+        app:layout_constraintBottom_toTopOf="@id/tv_last_sync"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <TextView
+        android:id="@+id/tv_last_sync"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        app:layout_constraintTop_toBottomOf="@id/btn_sync_now"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />

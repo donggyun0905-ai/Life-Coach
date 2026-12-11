@@ -30,7 +30,7 @@ frontend/   보호자/사용자용 웹 대시보드 — 건강 데이터 확인,
 cd backend/CapStone/backend/server
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-cp .env.example .env   # DATABASE_URL, GOOGLE_API_KEY 채우기
+cp .env.example .env   # DATABASE_URL, API_TOKEN, ALLOWED_ORIGINS, GOOGLE_API_KEY 채우기
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
@@ -43,8 +43,26 @@ npm start
 ```
 
 ### Android
+`android/Myapplication - 브릿지 파일/local.properties`(깃에 안 올라감)에 서버 주소와 토큰을 적는다:
+```properties
+lifecoach.apiBaseUrl=http://192.168.0.10:8000/
+lifecoach.apiToken=<백엔드 API_TOKEN 과 같은 값>
+```
+앱 첫 화면에 표시되는 **기기 코드(uid)** 를 길게 눌러 복사한 뒤, 웹에서 그 값으로 사용자를 등록한다.
+
 Android Studio에서 `android/Myapplication - 브릿지 파일` 열고 실행, 또는:
 ```bash
 cd "android/Myapplication - 브릿지 파일"
 ./gradlew installDebug
 ```
+
+## 테스트
+```bash
+cd backend/CapStone/backend/server && pip install -r requirements-dev.txt && python -m pytest -q tests
+cd frontend/Customized_lifesytle-main/customize && npm test -- --watchAll=false
+```
+
+## 보안 메모
+- 모든 API는 `Authorization: Bearer <API_TOKEN>` 필요. 관리자 API(`/v1/data/uids`, `/v1/view/*`)는 `ADMIN_TOKEN` 설정 시에만 동작.
+- uid가 사실상 접근 키이므로 추측 불가능한 값(앱이 자동 생성)을 사용하고 외부에 공유하지 않는다.
+- 프론트의 `REACT_APP_API_TOKEN`은 번들에 포함되어 공개된다 — 실제 로그인(사용자 인증) 도입 전까지는 1차 방어선일 뿐이다.

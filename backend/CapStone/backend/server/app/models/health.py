@@ -112,7 +112,5 @@ class DailySummary(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now(), server_default=func.now())
 
-# 테이블 생성
-from ..schemas.database import Base, engine
-from ..models import health
-Base.metadata.create_all(bind=engine)
+    # 새로 만드는 DB에만 적용됨 (기존 테이블은 create_all 이 변경하지 않음)
+    __table_args__ = (UniqueConstraint("uid", "date", name="_uid_daily_uc"),)

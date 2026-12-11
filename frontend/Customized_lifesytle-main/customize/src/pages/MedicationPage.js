@@ -23,13 +23,19 @@ function MedicationPage() {
     try {
       setUploading(true);
       const res = await uploadPillImage(uid, file);
-      alert('알약 이미지 업로드 완료!');
-      console.log('업로드 결과:', res);
+      if (!res?.ok) {
+        alert('사진에서 약 정보를 읽지 못했습니다. 밝은 곳에서 글자가 보이게 다시 찍어주세요.');
+        return;
+      }
+      alert(`분석 완료: ${res.pill_name || '이름 미상'}\n(참고용 정보입니다. 복용 전 의사·약사와 상담하세요.)`);
+      navigate('/medi-info');
     } catch (err) {
       console.error('업로드 실패:', err);
-      alert('업로드 실패');
+      const status = err?.response?.status;
+      alert(status === 413 ? '사진 용량이 너무 큽니다.' : status === 400 ? '이미지 파일만 올릴 수 있습니다.' : '업로드 실패');
     } finally {
       setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = ''; // 같은 파일 다시 선택 가능하게
     }
   };
 
@@ -49,6 +55,7 @@ function MedicationPage() {
         ref={fileInputRef}
         type="file"
         accept="image/*"
+        capture="environment"
         style={{ display: 'none' }}
         onChange={(e) => handleUpload(e.target.files[0])}
       />

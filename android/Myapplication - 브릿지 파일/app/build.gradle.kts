@@ -1,3 +1,14 @@
+import java.util.Properties
+
+// 서버 주소/토큰은 코드에 넣지 않고 local.properties(깃에 안 올라감)에서 읽는다.
+//   lifecoach.apiBaseUrl=http://192.168.0.10:8000/
+//   lifecoach.apiToken=<백엔드 API_TOKEN 과 같은 값>
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun localProp(key: String, default: String) = localProps.getProperty(key) ?: default
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -17,6 +28,13 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "API_BASE_URL", "\"${localProp("lifecoach.apiBaseUrl", "http://10.0.2.2:8000/")}\"")
+        buildConfigField("String", "API_TOKEN", "\"${localProp("lifecoach.apiToken", "local-dev-token")}\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
