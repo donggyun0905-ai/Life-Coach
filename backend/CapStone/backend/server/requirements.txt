@@ -10,5 +10,5 @@ requests==2.32.3
 
 # Pill photo analysis (Gemini Vision)
 Pillow>=10.4,<11
-google-generativeai
+google-genai
 google-auth

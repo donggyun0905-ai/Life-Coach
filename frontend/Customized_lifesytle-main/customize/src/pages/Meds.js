@@ -127,7 +127,15 @@ function Meds() {
       }
     } catch (err) {
       const status = err?.response?.status;
-      toast(status === 413 ? '사진 용량이 너무 커요.' : status === 400 ? '사진 파일만 올릴 수 있어요.' : '업로드하지 못했어요.');
+      toast(
+        err?.code === 'ECONNABORTED'
+          ? '분석이 오래 걸려 멈췄어요. 잠시 후 다시 시도해주세요.'
+          : status === 413
+          ? '사진 용량이 너무 커요.'
+          : status === 400
+          ? '사진 파일만 올릴 수 있어요.'
+          : '업로드하지 못했어요. 인터넷 연결을 확인해주세요.'
+      );
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = '';
