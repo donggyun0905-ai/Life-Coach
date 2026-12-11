@@ -1,0 +1,13 @@
+{
+  "appId": "kr.lifecoach.app",
+  "appName": "라이프코치",
+  "webDir": "build",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 0
+    }
+  }
+}

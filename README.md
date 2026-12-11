@@ -5,14 +5,17 @@
 ## 구조
 
 ```
-android/    걸음/심박/수면 등 Health Connect 데이터를 15분 주기로 수집해 백엔드로 전송 (Kotlin, WorkManager, Retrofit)
 backend/    데이터 수집/조회 API, 복약 사진 분석, 건강 리포트 생성 (FastAPI, SQLAlchemy, PostgreSQL)
-frontend/   보호자/사용자용 웹 대시보드 — 건강 데이터 확인, AI 리포트, 복약 관리 (React, React Router)
+frontend/Customized_lifesytle-main/customize/
+            하나의 앱: React 화면 + Capacitor 안드로이드 앱
+  src/        화면 (오늘·기록·복약·더보기), src/native/ = 안드로이드 기능 호출
+  android/    Capacitor 안드로이드 프로젝트 — Health Connect 데이터를 15분마다 백엔드로 전송
+              (Kotlin LifeCoach 플러그인, WorkManager, Retrofit)
 ```
 
 ## 기술 스택
 
-- **Android**: Kotlin, Health Connect API, WorkManager, Retrofit
+- **Android 앱**: Capacitor 8 + Kotlin 플러그인 (Health Connect, WorkManager, Retrofit)
 - **Backend**: FastAPI, SQLAlchemy, PostgreSQL, Google Gemini Vision(복약 사진 분석)
 - **Frontend**: React, React Router, Chart.js
 
@@ -42,19 +45,32 @@ cp .env.example .env.local
 npm start
 ```
 
-### Android
-`android/Myapplication - 브릿지 파일/local.properties`(깃에 안 올라감)에 서버 주소와 토큰을 적는다:
-```properties
-lifecoach.apiBaseUrl=http://192.168.0.10:8000/
-lifecoach.apiToken=<백엔드 API_TOKEN 과 같은 값>
-```
-앱 첫 화면에 표시되는 **기기 코드(uid)** 를 길게 눌러 복사한 뒤, 웹에서 그 값으로 사용자를 등록한다.
+### Android 앱 (Capacitor — 웹 화면과 건강 데이터 수집이 앱 하나)
+필요: Node 22+, Android Studio(JDK 21, Android SDK 36).
 
-Android Studio에서 `android/Myapplication - 브릿지 파일` 열고 실행, 또는:
-```bash
-cd "android/Myapplication - 브릿지 파일"
-./gradlew installDebug
-```
+1. 앱 화면이 부를 서버 주소/토큰을 `customize/.env.production.local`에 적는다 (빌드 때 번들에 들어감):
+   ```properties
+   REACT_APP_API_BASE_URL=https://<배포된 백엔드>
+   REACT_APP_API_TOKEN=<백엔드 API_TOKEN>
+   ```
+2. 백그라운드 수집용 값을 `customize/android/local.properties`(깃에 안 올라감)에 적는다:
+   ```properties
+   lifecoach.apiBaseUrl=https://<배포된 백엔드>/
+   lifecoach.apiToken=<백엔드 API_TOKEN>
+   ```
+3. 백엔드 `.env`의 `ALLOWED_ORIGINS`에 `https://localhost`(앱 웹뷰의 출처)를 추가한다.
+4. 빌드·실행:
+   ```bash
+   cd frontend/Customized_lifesytle-main/customize
+   npm install
+   npm run cap:sync      # 웹 빌드 → android/ 로 복사
+   npm run cap:open      # Android Studio 열기 (또는: cd android && ./gradlew installDebug)
+   ```
+
+- 앱은 `https://localhost` 에서 화면을 띄우므로 **백엔드는 HTTPS** 여야 한다 (http 호출은 웹뷰가 막음).
+- 앱에서 "내 건강 보기"를 고르면 이 휴대폰의 기기 코드가 자동으로 채워지고, 더보기 탭에서 Health Connect 권한 허용·"지금 보내기"를 할 수 있다.
+- 보호자는 같은 앱(또는 웹)에서 "가족 건강 돌보기"로 부모님 휴대폰의 코드를 입력한다.
+- 웹 화면을 고친 뒤에는 항상 `npm run cap:sync` 를 다시 실행한다.
 
 ## 테스트
 ```bash

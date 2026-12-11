@@ -48,3 +48,11 @@ jobs:
         run: npm run build
         env:
           CI: true
+
+  # 저장소 규칙(Required status check)이 "build" 라는 이름의 체크를 요구하므로
+  # 백엔드·프론트 검사를 모두 통과해야 초록불이 되는 요약 job을 둔다.
+  build:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - run: echo "backend and frontend checks passed"

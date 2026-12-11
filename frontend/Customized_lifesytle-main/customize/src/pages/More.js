@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon';
 import Sheet from '../components/Sheet';
+import NativeSyncCard from '../components/NativeSyncCard';
 import TopBar from '../components/TopBar';
 import { useToast } from '../components/Toast';
 import { useSession } from '../context/SessionContext';
@@ -157,6 +158,8 @@ function More() {
           </button>
         </section>
       )}
+
+      {!guardian && <NativeSyncCard />}
 
       <section className="card">
         <div className="card-title">설정</div>

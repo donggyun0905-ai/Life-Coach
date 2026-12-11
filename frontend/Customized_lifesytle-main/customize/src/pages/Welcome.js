@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon';
 import { useSession } from '../context/SessionContext';
+import { getNativeStatus, isNative } from '../native/lifecoach';
 import { UID_RE } from '../utils/format';
 
 const ROLES = {
@@ -35,7 +36,19 @@ function Welcome() {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
 
+  const [deviceUid, setDeviceUid] = useState('');
   const cfg = role && ROLES[role];
+
+  // 안드로이드 앱에서는 이 휴대폰의 기기 코드를 자동으로 채운다.
+  useEffect(() => {
+    if (!isNative) return;
+    getNativeStatus().then((s) => s?.uid && setDeviceUid(s.uid));
+  }, []);
+
+  const pickRole = (key) => {
+    setRole(key);
+    setCode(key === 'self' ? deviceUid : '');
+  };
 
   const submit = (e) => {
     e.preventDefault();
@@ -61,7 +74,7 @@ function Welcome() {
           <>
             <p className="section-label">어떻게 사용하실 건가요?</p>
             {Object.entries(ROLES).map(([key, r]) => (
-              <button key={key} className="role-card" onClick={() => setRole(key)}>
+              <button key={key} className="role-card" onClick={() => pickRole(key)}>
                 <span className={`role-ic ${key === 'guardian' ? 'sun' : ''}`}>
                   <Icon name={r.icon} size={28} />
                 </span>
@@ -105,7 +118,9 @@ function Welcome() {
                 spellCheck="false"
                 autoFocus
               />
-              <p className="field-hint">{cfg.codeHint}</p>
+              <p className="field-hint">
+                {role === 'self' && deviceUid && code === deviceUid ? '이 휴대폰의 코드를 자동으로 넣었어요.' : cfg.codeHint}
+              </p>
               {error && <p className="field-error">{error}</p>}
             </div>
 
