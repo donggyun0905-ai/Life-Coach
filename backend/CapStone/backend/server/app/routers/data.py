@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..core.config import now_local, today_local
-from ..core.security import get_current_uid, require_admin, require_api_token
+from ..core.security import get_current_uid, require_admin
 from ..models.health import (
     CaloriesData,
     DailySummary,
@@ -17,7 +17,8 @@ from ..models.health import (
 )
 from ..schemas.database import get_db
 
-router = APIRouter(prefix="/v1/data", tags=["data"], dependencies=[Depends(require_api_token)])
+# 인증은 get_current_uid(기기 토큰·공유 코드)가 한다. /uids 는 관리자 전용.
+router = APIRouter(prefix="/v1/data", tags=["data"])
 
 MAX_RANGE_DAYS = 400  # 기간 조회 최대 범위
 
@@ -46,8 +47,8 @@ def _summary_dict(r: DailySummary) -> dict:
 
 # ------------------------------
 # 🔒 UID 리스트 조회 (관리자 전용)
-#   예전엔 인증 없이 공개돼 있어서, 모든 uid를 알아낸 뒤
-#   X-DEVICE-TOKEN에 넣어 누구의 건강 데이터든 볼 수 있었다.
+#   예전엔 인증 없이 공개돼 있어서, 모든 uid를 알아낸 뒤 누구의 건강 데이터든 볼 수 있었다.
+#   (지금은 uid만 알아서는 아무것도 볼 수 없다.)
 # ------------------------------
 @router.get("/uids", dependencies=[Depends(require_admin)])
 def get_uids(db: Session = Depends(get_db)):

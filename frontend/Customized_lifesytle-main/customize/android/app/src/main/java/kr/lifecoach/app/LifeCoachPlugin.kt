@@ -21,7 +21,8 @@ import kotlinx.coroutines.launch
 
 /**
  * 웹 화면(React)에서 부르는 네이티브 기능.
- * JS: registerPlugin('LifeCoach') → getStatus / requestHealthPermissions / syncNow / openHealthConnect
+ * JS: registerPlugin('LifeCoach') → getStatus / requestHealthPermissions / syncNow / openHealthConnect / rotateShareCode
+ * 기기 토큰(device_token)은 절대 화면으로 넘기지 않는다. 화면에는 공유 코드만 준다.
  */
 @CapacitorPlugin(name = "LifeCoach")
 class LifeCoachPlugin : Plugin() {
@@ -34,8 +35,14 @@ class LifeCoachPlugin : Plugin() {
         val granted = if (available) {
             HealthConnectClient.getOrCreate(ctx).permissionController.getGrantedPermissions().containsAll(HealthSync.PERMISSIONS)
         } else false
+        // 처음이면 서버에 등록 (오프라인이면 다음에 다시 시도, shareCode는 null)
+        try {
+            DeviceStore.ensureRegistered(ctx)
+        } catch (e: Exception) {
+            android.util.Log.w("LifeCoach", "기기 등록 보류: ${e.javaClass.simpleName}")
+        }
         return JSObject().apply {
-            put("uid", DeviceStore.uid(ctx))
+            put("shareCode", DeviceStore.shareCode(ctx))
             put("healthConnectAvailable", available)
             put("permissionsGranted", granted)
             put("lastSync", DeviceStore.lastSync(ctx)?.toString())
@@ -84,6 +91,23 @@ class LifeCoachPlugin : Plugin() {
             val s = status()
             s.put("success", info?.state == WorkInfo.State.SUCCEEDED)
             call.resolve(s)
+        }
+    }
+
+    /** 공유 코드 새로 만들기 → { shareCode } */
+    @PluginMethod
+    fun rotateShareCode(call: PluginCall) {
+        scope.launch {
+            val code = try {
+                DeviceStore.rotateShareCode(context)
+            } catch (e: Exception) {
+                null
+            }
+            if (code == null) {
+                call.reject("코드를 바꾸지 못했어요")
+            } else {
+                call.resolve(JSObject().apply { put("shareCode", code) })
+            }
         }
     }
 

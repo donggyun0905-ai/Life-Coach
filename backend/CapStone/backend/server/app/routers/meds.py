@@ -8,18 +8,18 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..core.config import today_local
-from ..core.security import require_api_token, uid_query
+from ..core.security import get_current_uid
 from ..models.pill import PillDose, PillResult
 from ..schemas.database import get_db
 
-router = APIRouter(prefix="/v1/meds", tags=["meds"], dependencies=[Depends(require_api_token)])
+router = APIRouter(prefix="/v1/meds", tags=["meds"])
 
 Slot = Literal["morning", "noon", "night"]
 
 
 @router.get("/doses")
 def get_doses(
-    uid: str = Depends(uid_query),
+    uid: str = Depends(get_current_uid),
     date: Optional[date_type] = Query(None, description="기본값: 오늘"),
     db: Session = Depends(get_db),
 ):
@@ -39,7 +39,7 @@ class DoseUpdate(BaseModel):
 
 
 @router.put("/doses")
-def set_dose(body: DoseUpdate, uid: str = Depends(uid_query), db: Session = Depends(get_db)):
+def set_dose(body: DoseUpdate, uid: str = Depends(get_current_uid), db: Session = Depends(get_db)):
     pill = db.query(PillResult).filter(PillResult.id == body.pill_id, PillResult.uid == uid).first()
     if not pill:
         raise HTTPException(status_code=404, detail="해당 약을 찾을 수 없습니다.")

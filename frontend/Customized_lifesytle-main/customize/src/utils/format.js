@@ -29,7 +29,11 @@ export function greeting(date = new Date()) {
   return '편안한 저녁 보내세요';
 }
 
-export const UID_RE = /^[A-Za-z0-9_-]{3,64}$/;
+// 공유 코드 형식: lcs_ + 32자 (휴대폰 앱이 서버에 등록할 때 받는다)
+export const CODE_RE = /^lcs_[A-Za-z0-9_-]{32}$/;
+
+// 목록에 보여 줄 때는 코드 일부만 (어깨 너머로 보이지 않게)
+export const maskCode = (code) => (code ? `${code.slice(0, 8)}…` : '');
 
 export function initial(name) {
   return (name || '?').trim().charAt(0) || '?';
