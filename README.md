@@ -33,7 +33,7 @@ frontend/Customized_lifesytle-main/customize/
 cd backend/CapStone/backend/server
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-cp .env.example .env   # DATABASE_URL, API_TOKEN, ALLOWED_ORIGINS, GOOGLE_API_KEY 채우기
+cp .env.example .env   # DATABASE_URL, ADMIN_TOKEN(선택), ALLOWED_ORIGINS, GOOGLE_API_KEY 채우기
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
@@ -77,14 +77,12 @@ npm install
 **① 화면용** — `customize/.env.production.local` 새로 만들기:
 ```properties
 REACT_APP_API_BASE_URL=https://내-백엔드-주소.onrender.com
-REACT_APP_API_TOKEN=백엔드의_API_TOKEN_값
 ```
 
 **② 백그라운드 전송용** — `customize/android/local.properties`에 추가
 (Android Studio로 한 번 열면 `sdk.dir`이 들어간 채로 자동 생성됨):
 ```properties
 lifecoach.apiBaseUrl=https://내-백엔드-주소.onrender.com/
-lifecoach.apiToken=백엔드의_API_TOKEN_값
 ```
 - 주소 끝에 `/` 필수
 - 두 파일 모두 git에 올라가지 않는다
@@ -130,13 +128,15 @@ cd android && ./gradlew installDebug
 
 ### 6. 앱에서 확인할 것
 
-1. 첫 화면 **"내 건강 보기"** → 기기 코드가 자동으로 채워짐 → 시작하기
+1. 첫 화면 **"내 건강 보기"** → 공유 코드가 자동으로 채워짐 → 시작하기
+   (앱이 처음 실행될 때 서버에 기기를 등록하고 코드를 받는다. 인터넷이 필요하다.)
 2. **더보기** 탭 → "건강 데이터 연동" 카드
    - Health Connect가 없으면 "Health Connect 설치하기" (Android 14+는 기본 내장)
    - "권한 허용하기" → 걸음·수면·심박·산소포화도 모두 허용
    - "지금 보내기" → "건강 데이터를 보냈어요"가 뜨면 성공
 3. **오늘** 탭에 데이터가 보이면 완료. 이후 15분마다 자동 전송.
 4. 보호자 폰은 같은 앱(또는 웹)에서 **"가족 건강 돌보기"** → 이 코드를 입력.
+   코드가 새어 나갔으면 더보기 → **코드 새로 만들기** (예전 코드는 바로 막힌다).
 
 ### 7. 배포용 파일 만들기 (Play 스토어 / 직접 배포)
 
@@ -174,9 +174,13 @@ cd frontend/Customized_lifesytle-main/customize && npm test -- --watchAll=false
 ```
 
 ## 보안 메모
-- 모든 API는 `Authorization: Bearer <API_TOKEN>` 필요. 관리자 API(`/v1/data/uids`, `/v1/view/*`)는 `ADMIN_TOKEN` 설정 시에만 동작.
-- uid가 사실상 접근 키이므로 추측 불가능한 값(앱이 자동 생성)을 사용하고 외부에 공유하지 않는다.
-- 프론트의 `REACT_APP_API_TOKEN`은 번들에 포함되어 공개된다 — 실제 로그인(사용자 인증) 도입 전까지는 1차 방어선일 뿐이다.
+- **기기별 토큰.** 공용 토큰은 없다. 휴대폰 앱이 처음 실행될 때 `POST /v1/devices/register`로 등록하고 두 값을 받는다.
+  - `device_token`(`lcd_…`): 앱만 보관. 건강 데이터 전송·FCM 등록·공유 코드 재발급. 화면(웹뷰)에도 넘기지 않는다.
+  - `share_code`(`lcs_…`): 본인·가족이 웹에서 조회·복약 관리할 때 쓰는 코드. 데이터 전송은 못 한다. 언제든 새로 만들 수 있다.
+- 모든 요청은 `Authorization: Bearer <토큰>` 하나만 보낸다. **uid는 서버가 토큰에서 정한다** — 본문·쿼리의 uid는 믿지 않는다 (본문 uid가 토큰과 다르면 403).
+- 서버에는 토큰의 SHA-256 해시만 저장한다.
+- 하루 한도: 알약 분석(Gemini) 기기당 20회·전체 200회, 기기 등록 IP당 20회 (환경변수로 조정). 한도는 메모리에 있어 서버 워커 1개를 전제로 한다.
+- 관리자 API(`/v1/data/uids`, `/v1/view/*`)는 `ADMIN_TOKEN` 설정 시에만 동작.
 
 ## 앱 화면 / 아이콘
 ![화면 미리보기](branding/app-screens-preview.png)

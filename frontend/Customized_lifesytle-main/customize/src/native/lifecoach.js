@@ -18,10 +18,12 @@ async function call(method, args) {
   }
 }
 
-/** { uid, healthConnectAvailable, permissionsGranted, lastSync(ISO 문자열 또는 null) } */
+/** { shareCode(서버 등록 전이면 null), healthConnectAvailable, permissionsGranted, lastSync(ISO 문자열 또는 null) } */
 export const getNativeStatus = () => call('getStatus');
 /** { granted: boolean } */
 export const requestHealthPermissions = () => call('requestHealthPermissions');
 /** { success: boolean } */
 export const syncNow = () => call('syncNow');
 export const openHealthConnect = () => call('openHealthConnect');
+/** 공유 코드 새로 만들기 → { shareCode } */
+export const rotateShareCode = () => call('rotateShareCode');

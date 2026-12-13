@@ -9,6 +9,8 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.work.*
 import com.google.gson.annotations.SerializedName
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -17,7 +19,6 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import java.time.Duration
 import java.time.Instant
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.reflect.KClass
 
@@ -56,21 +57,52 @@ object HealthSync {
     fun syncNowRequest(): OneTimeWorkRequest = OneTimeWorkRequestBuilder<HealthWorker>().build()
 }
 
-// ✅ 기기별 uid + 마지막 동기화 시각
+// ✅ 서버 등록 정보 + 마지막 동기화 시각
+//   처음 실행 때 서버에 기기를 등록하고 받은 값을 앱 전용 저장소에 둔다.
+//   - deviceToken (lcd_…): 이 앱만 가진다. 건강 데이터를 보낼 때 쓴다. 화면(웹뷰)에 넘기지 않는다.
+//   - shareCode   (lcs_…): 화면에 보여 주고 가족에게 건네는 코드 (조회·복약 관리용).
 object DeviceStore {
     private const val PREFS = "lifecoach"
-    private const val KEY_UID = "device_uid"
+    private const val KEY_UID = "server_uid"
+    private const val KEY_DEVICE_TOKEN = "device_token"
+    private const val KEY_SHARE_CODE = "share_code"
     private const val KEY_LAST_SYNC = "last_sync_epoch_ms"
+    private val lock = Mutex()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** 추측할 수 없는 무작위 uid를 기기마다 한 번 생성 */
-    fun uid(ctx: Context): String {
-        val p = prefs(ctx)
-        p.getString(KEY_UID, null)?.let { return it }
-        val newUid = "lc-" + UUID.randomUUID().toString()
-        p.edit().putString(KEY_UID, newUid).apply()
-        return newUid
+    fun uid(ctx: Context): String? = prefs(ctx).getString(KEY_UID, null)
+    fun deviceToken(ctx: Context): String? = prefs(ctx).getString(KEY_DEVICE_TOKEN, null)
+    fun shareCode(ctx: Context): String? = prefs(ctx).getString(KEY_SHARE_CODE, null)
+
+    /** 아직 등록 전이면 서버에 등록한다. 성공(또는 이미 등록됨)이면 true. 네트워크가 필요하다. */
+    suspend fun ensureRegistered(ctx: Context): Boolean = lock.withLock {
+        if (deviceToken(ctx) != null && uid(ctx) != null) return@withLock true
+        val res = HealthSender.api.register()
+        val body = res.body()
+        if (!res.isSuccessful || body == null) {
+            Log.e(TAG, "기기 등록 실패: HTTP ${res.code()}")
+            return@withLock false
+        }
+        prefs(ctx).edit()
+            .putString(KEY_UID, body.uid)
+            .putString(KEY_DEVICE_TOKEN, body.deviceToken)
+            .putString(KEY_SHARE_CODE, body.shareCode)
+            .apply()
+        true
+    }
+
+    /** 공유 코드 새로 만들기. 성공하면 새 코드, 실패하면 null. */
+    suspend fun rotateShareCode(ctx: Context): String? = lock.withLock {
+        val token = deviceToken(ctx) ?: return@withLock null
+        val res = HealthSender.api.rotateShareCode(HealthSender.bearer(token))
+        val code = res.body()?.shareCode
+        if (!res.isSuccessful || code == null) {
+            Log.e(TAG, "공유 코드 재발급 실패: HTTP ${res.code()}")
+            return@withLock null
+        }
+        prefs(ctx).edit().putString(KEY_SHARE_CODE, code).apply()
+        code
     }
 
     fun lastSync(ctx: Context): Instant? =
@@ -93,7 +125,9 @@ class HealthWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
                 return Result.failure()
             }
 
-            val uid = DeviceStore.uid(applicationContext)
+            if (!DeviceStore.ensureRegistered(applicationContext)) return Result.retry()
+            val uid = DeviceStore.uid(applicationContext)!!
+            val auth = HealthSender.bearer(DeviceStore.deviceToken(applicationContext)!!)
             val end = Instant.now()
             // 마지막 성공 시각부터(10분 겹치게) 읽는다. 서버가 upsert로 중복 처리.
             val maxBack = end.minus(Duration.ofDays(7))
@@ -105,31 +139,31 @@ class HealthWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
             val api = HealthSender.api
 
             var ok = true
-            ok = send("걸음", client.readAll(StepsRecord::class, range).map {
+            ok = send("걸음", auth, client.readAll(StepsRecord::class, range).map {
                 StepData(uid, it.count, it.startTime.toString(), it.endTime.toString())
             }) { d, t -> api.sendSteps(d, t) } && ok
 
-            ok = send("심박수", client.readAll(HeartRateRecord::class, range).flatMap { r ->
+            ok = send("심박수", auth, client.readAll(HeartRateRecord::class, range).flatMap { r ->
                 r.samples.map { HeartRateData(uid, it.beatsPerMinute.toDouble(), it.time.toString()) }
             }) { d, t -> api.sendHeartRate(d, t) } && ok
 
-            ok = send("거리", client.readAll(DistanceRecord::class, range).map {
+            ok = send("거리", auth, client.readAll(DistanceRecord::class, range).map {
                 DistanceData(uid, it.distance.inMeters, it.startTime.toString(), it.endTime.toString())
             }) { d, t -> api.sendDistance(d, t) } && ok
 
-            ok = send("칼로리", client.readAll(ActiveCaloriesBurnedRecord::class, range).map {
+            ok = send("칼로리", auth, client.readAll(ActiveCaloriesBurnedRecord::class, range).map {
                 CalorieData(uid, it.energy.inKilocalories, it.startTime.toString(), it.endTime.toString())
             }) { d, t -> api.sendCalories(d, t) } && ok
 
-            ok = send("수면", client.readAll(SleepSessionRecord::class, sessionRange).map {
+            ok = send("수면", auth, client.readAll(SleepSessionRecord::class, sessionRange).map {
                 SleepData(uid, (it.title ?: "Sleep Session").take(50), it.startTime.toString(), it.endTime.toString())
             }) { d, t -> api.sendSleep(d, t) } && ok
 
-            ok = send("운동", client.readAll(ExerciseSessionRecord::class, sessionRange).map {
+            ok = send("운동", auth, client.readAll(ExerciseSessionRecord::class, sessionRange).map {
                 ExerciseData(uid, it.startTime.toString(), it.endTime.toString(), it.exerciseType.toString())
             }) { d, t -> api.sendExercise(d, t) } && ok
 
-            ok = send("산소포화도", client.readAll(OxygenSaturationRecord::class, sessionRange).map {
+            ok = send("산소포화도", auth, client.readAll(OxygenSaturationRecord::class, sessionRange).map {
                 OxygenData(uid, it.percentage.value, it.time.toString())
             }) { d, t -> api.sendOxygen(d, t) } && ok
 
@@ -158,10 +192,10 @@ class HealthWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
     }
 
     // 서버 한도(5000건)보다 작게 나눠 보내고, 실제 응답을 확인한다
-    private suspend fun <T> send(name: String, data: List<T>, call: suspend (List<T>, String) -> Response<Unit>): Boolean {
+    private suspend fun <T> send(name: String, auth: String, data: List<T>, call: suspend (List<T>, String) -> Response<Unit>): Boolean {
         if (data.isEmpty()) return true
         for (chunk in data.chunked(1000)) {
-            val res = call(chunk, HealthSender.authHeader)
+            val res = call(chunk, auth)
             if (!res.isSuccessful) {
                 Log.e(TAG, "$name 전송 실패: HTTP ${res.code()}")
                 return false
@@ -172,9 +206,9 @@ class HealthWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
     }
 }
 
-// ✅ 서버 전송 모듈 — 주소/토큰은 local.properties → BuildConfig
+// ✅ 서버 전송 모듈 — 서버 주소는 local.properties → BuildConfig, 토큰은 기기 등록으로 받는다
 object HealthSender {
-    val authHeader = "Bearer ${BuildConfig.API_TOKEN}"
+    fun bearer(token: String) = "Bearer $token"
 
     val api: ApiService by lazy {
         Retrofit.Builder()
@@ -193,7 +227,12 @@ data class SleepData(val uid: String, val title: String, @SerializedName("start_
 data class ExerciseData(val uid: String, @SerializedName("start_time") val startTime: String, @SerializedName("end_time") val endTime: String, @SerializedName("exercise_type") val exerciseType: String)
 data class OxygenData(val uid: String, val percentage: Double, val time: String)
 
+data class RegisterResponse(val uid: String, @SerializedName("device_token") val deviceToken: String, @SerializedName("share_code") val shareCode: String)
+data class ShareCodeResponse(@SerializedName("share_code") val shareCode: String)
+
 interface ApiService {
+    @POST("v1/devices/register") suspend fun register(): Response<RegisterResponse>
+    @POST("v1/devices/share-code") suspend fun rotateShareCode(@Header("Authorization") token: String): Response<ShareCodeResponse>
     @POST("v1/ingest/steps") suspend fun sendSteps(@Body data: List<StepData>, @Header("Authorization") token: String): Response<Unit>
     @POST("v1/ingest/heartrate") suspend fun sendHeartRate(@Body data: List<HeartRateData>, @Header("Authorization") token: String): Response<Unit>
     @POST("v1/ingest/distance") suspend fun sendDistance(@Body data: List<DistanceData>, @Header("Authorization") token: String): Response<Unit>

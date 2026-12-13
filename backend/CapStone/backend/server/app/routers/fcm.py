@@ -7,44 +7,38 @@ import requests
 from fastapi import APIRouter, Depends, HTTPException
 from google.auth.transport.requests import Request
 from google.oauth2 import service_account
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..core.security import is_valid_uid, require_api_token
+from ..core import config
+from ..core.limits import DailyLimiter
+from ..core.security import Principal, get_current_uid, require_device
 from ..models.fcm import FcmToken
 from ..schemas.database import get_db
 
 logger = logging.getLogger("lifecoach")
 
 # 예전엔 인증이 없어 누구나 남의 uid에 자기 FCM 토큰을 덮어쓰거나 푸시를 마구 보낼 수 있었다.
-router = APIRouter(prefix="/v1/fcm", tags=["fcm"], dependencies=[Depends(require_api_token)])
+# 이제 uid는 토큰에서 정한다. 등록은 휴대폰 앱만, 푸시(동기화 요청)는 공유 코드로도 가능.
+router = APIRouter(prefix="/v1/fcm", tags=["fcm"])
 
-
-class _UidModel(BaseModel):
-    uid: str
-
-    @field_validator("uid")
-    @classmethod
-    def _check_uid(cls, v):
-        if not is_valid_uid(v):
-            raise ValueError("invalid uid")
-        return v
+push_limiter = DailyLimiter(config.PUSH_DAILY_PER_DEVICE, config.PUSH_DAILY_TOTAL, "동기화 요청")
 
 
 # ================================
 # 1️⃣ FCM 토큰 등록
 # ================================
-class FcmRegisterRequest(_UidModel):
+class FcmRegisterRequest(BaseModel):
     token: str = Field(min_length=10, max_length=512)
 
 
 @router.post("/register")
-def register_fcm_token(req: FcmRegisterRequest, db: Session = Depends(get_db)):
-    existing = db.query(FcmToken).filter(FcmToken.uid == req.uid).first()
+def register_fcm_token(req: FcmRegisterRequest, p: Principal = Depends(require_device), db: Session = Depends(get_db)):
+    existing = db.query(FcmToken).filter(FcmToken.uid == p.uid).first()
     if existing:
         existing.token = req.token
     else:
-        db.add(FcmToken(uid=req.uid, token=req.token))
+        db.add(FcmToken(uid=p.uid, token=req.token))
     db.commit()
     return {"ok": True}
 
@@ -52,10 +46,6 @@ def register_fcm_token(req: FcmRegisterRequest, db: Session = Depends(get_db)):
 # ================================
 # 2️⃣ Silent Push 발송 (HTTP v1 방식)
 # ================================
-class PushRequest(_UidModel):
-    pass
-
-
 _credentials = None
 
 
@@ -76,11 +66,12 @@ def _get_credentials():
 
 
 @router.post("/push")
-def push_silent(req: PushRequest, db: Session = Depends(get_db)):
-    token_row = db.query(FcmToken).filter(FcmToken.uid == req.uid).first()
+def push_silent(uid: str = Depends(get_current_uid), db: Session = Depends(get_db)):
+    token_row = db.query(FcmToken).filter(FcmToken.uid == uid).first()
     if not token_row or not token_row.token:
         raise HTTPException(status_code=404, detail="FCM token not found for uid")
 
+    push_limiter.hit(uid)
     credentials = _get_credentials()
     url = f"https://fcm.googleapis.com/v1/projects/{credentials.project_id}/messages:send"
     payload = {"message": {"token": token_row.token, "data": {"type": "sync_trigger"}}}

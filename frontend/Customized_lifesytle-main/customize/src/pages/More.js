@@ -3,25 +3,39 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon';
 import Sheet from '../components/Sheet';
 import NativeSyncCard from '../components/NativeSyncCard';
+import { checkCode } from '../api/client';
+import { isNative, rotateShareCode } from '../native/lifecoach';
 import TopBar from '../components/TopBar';
 import { useToast } from '../components/Toast';
 import { useSession } from '../context/SessionContext';
-import { UID_RE, initial } from '../utils/format';
+import { CODE_RE, initial, maskCode } from '../utils/format';
 
 function PersonForm({ initialValue, onSubmit, onCancel, submitLabel, withCode }) {
   const [code, setCode] = useState(initialValue?.uid || '');
   const [name, setName] = useState(initialValue?.nickname || '');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    if (withCode && !UID_RE.test(code.trim())) {
-      setError('코드를 다시 확인해주세요. (영문·숫자·- _ 3~64자)');
+    if (withCode && !CODE_RE.test(code.trim())) {
+      setError('코드를 다시 확인해주세요. (lcs_로 시작하는 36자)');
       return;
     }
     if (!name.trim()) {
       setError('이름을 입력해주세요.');
       return;
+    }
+    if (withCode) {
+      setBusy(true);
+      try {
+        await checkCode(code.trim());
+      } catch (err) {
+        setBusy(false);
+        setError(err.status === 401 ? '등록되지 않은 코드예요. 가족에게 코드를 다시 받아주세요.' : '서버에 연결하지 못했어요. 잠시 후 다시 시도해주세요.');
+        return;
+      }
+      setBusy(false);
     }
     onSubmit(code.trim(), name.trim());
   };
@@ -30,9 +44,9 @@ function PersonForm({ initialValue, onSubmit, onCancel, submitLabel, withCode })
     <form onSubmit={submit} style={{ display: 'grid', gap: '1rem' }}>
       {withCode && (
         <div className="field">
-          <label htmlFor="p-code">가족의 기기 코드</label>
+          <label htmlFor="p-code">가족의 공유 코드</label>
           <input id="p-code" className="input" value={code} onChange={(e) => setCode(e.target.value)} autoCapitalize="off" spellCheck="false" />
-          <p className="field-hint">가족 휴대폰의 라이프코치 앱 첫 화면에 있어요.</p>
+          <p className="field-hint">가족 휴대폰 라이프코치 앱의 '더보기'에 있어요.</p>
         </div>
       )}
       <div className="field">
@@ -44,7 +58,7 @@ function PersonForm({ initialValue, onSubmit, onCancel, submitLabel, withCode })
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
           취소
         </button>
-        <button type="submit" className="btn btn-primary">
+        <button type="submit" className="btn btn-primary" disabled={busy}>
           {submitLabel}
         </button>
       </div>
@@ -53,12 +67,13 @@ function PersonForm({ initialValue, onSubmit, onCancel, submitLabel, withCode })
 }
 
 function More() {
-  const { role, people, active, addPerson, renamePerson, removePerson, setActive, largeText, setLargeText, logout } = useSession();
+  const { role, people, active, addPerson, renamePerson, removePerson, replaceCode, setActive, largeText, setLargeText, logout } = useSession();
   const navigate = useNavigate();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [confirmRotate, setConfirmRotate] = useState(false);
   const adding = params.get('add') === '1';
   const guardian = role === 'guardian';
 
@@ -72,7 +87,7 @@ function More() {
   };
 
   const share = async () => {
-    const text = `라이프코치에서 제 건강 기록을 함께 볼 수 있어요.\n기기 코드: ${active.uid}`;
+    const text = `라이프코치에서 제 건강 기록을 함께 볼 수 있어요.\n공유 코드: ${active.uid}`;
     if (navigator.share) {
       try {
         await navigator.share({ title: '라이프코치', text });
@@ -82,6 +97,18 @@ function More() {
     } else {
       copy(active.uid);
     }
+  };
+
+  // 공유 코드 새로 만들기 (휴대폰 앱에서 본인만). 예전 코드로 보던 사람은 더 이상 볼 수 없다.
+  const rotate = async () => {
+    setConfirmRotate(false);
+    const res = await rotateShareCode();
+    if (!res?.shareCode) {
+      toast('코드를 바꾸지 못했어요. 인터넷 연결을 확인해주세요.');
+      return;
+    }
+    replaceCode(active.uid, res.shareCode);
+    toast('새 코드를 만들었어요');
   };
 
   return (
@@ -101,7 +128,7 @@ function More() {
             <Icon name="edit" size={20} />
           </button>
         </div>
-        <p className="section-label" style={{ margin: '1rem 0 0.4rem' }}>기기 코드</p>
+        <p className="section-label" style={{ margin: '1rem 0 0.4rem' }}>공유 코드</p>
         <div className="code-box">
           <span>{active?.uid}</span>
           <button className="icon-btn" onClick={() => copy(active.uid)} aria-label="코드 복사">
@@ -111,6 +138,11 @@ function More() {
         {!guardian && (
           <button className="btn btn-soft btn-block" style={{ marginTop: '0.9rem' }} onClick={share}>
             <Icon name="users" /> 가족에게 코드 보내기
+          </button>
+        )}
+        {!guardian && isNative && (
+          <button className="btn btn-ghost btn-block" style={{ marginTop: '0.5rem' }} onClick={() => setConfirmRotate(true)}>
+            코드 새로 만들기
           </button>
         )}
       </section>
@@ -142,7 +174,7 @@ function More() {
                       </>
                     )}
                     <br />
-                    <span className="sub">{p.uid}</span>
+                    <span className="sub">{maskCode(p.uid)}</span>
                   </span>
                 </button>
                 {people.length > 1 && (
@@ -220,9 +252,23 @@ function More() {
         </Sheet>
       )}
 
+      {confirmRotate && (
+        <Sheet title="코드를 새로 만들까요?" onClose={() => setConfirmRotate(false)}>
+          <p className="muted">지금 코드로 보던 가족은 더 이상 볼 수 없어요. 새 코드를 다시 보내 주세요.</p>
+          <div className="row">
+            <button className="btn btn-ghost" onClick={() => setConfirmRotate(false)}>
+              취소
+            </button>
+            <button className="btn btn-primary" onClick={rotate}>
+              새로 만들기
+            </button>
+          </div>
+        </Sheet>
+      )}
+
       {confirmLogout && (
         <Sheet title="처음 화면으로 갈까요?" onClose={() => setConfirmLogout(false)}>
-          <p className="muted">건강 기록은 서버에 그대로 남아 있어요. 기기 코드를 다시 입력하면 이어서 볼 수 있어요.</p>
+          <p className="muted">건강 기록은 서버에 그대로 남아 있어요. 공유 코드를 다시 입력하면 이어서 볼 수 있어요.</p>
           <div className="row">
             <button className="btn btn-ghost" onClick={() => setConfirmLogout(false)}>
               취소

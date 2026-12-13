@@ -5,14 +5,15 @@ import uuid
 from io import BytesIO
 from typing import Callable, List, Type
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, conlist
 from sqlalchemy.orm import Session
 
 from ..core import config
-from ..core.security import require_api_token, uid_query, validate_uid
+from ..core.limits import DailyLimiter
+from ..core.security import Principal, get_current_uid, require_device
 from ..models.daliy_sum import daily_summary
 from ..models.health import (
     CaloriesData,
@@ -38,36 +39,41 @@ from ..schemas.dto import (
 
 logger = logging.getLogger("lifecoach")
 
-# 모든 ingest API는 Bearer 토큰이 필요하다. (예전엔 알약 API에만 걸려 있어
-# 누구나 아무 uid로 건강 데이터를 써 넣을 수 있었다.)
-router = APIRouter(prefix="/v1/ingest", tags=["ingest"], dependencies=[Depends(require_api_token)])
+# 건강 데이터 전송은 휴대폰 앱(device_token)만, 알약은 공유 코드로도 (가족이 대신 관리).
+# uid는 언제나 토큰에서 정한다.
+router = APIRouter(prefix="/v1/ingest", tags=["ingest"])
+
+pill_limiter = DailyLimiter(config.PILL_DAILY_PER_DEVICE, config.PILL_DAILY_TOTAL, "알약 분석")
 
 MAX_BATCH = 5000  # 한 번에 받을 최대 레코드 수 (대용량 요청으로 서버를 멈추게 하는 것 방지)
 
 
 def _upsert(
     db: Session,
+    uid: str,
     items: List[BaseModel],
     model: Type,
     key_fields: tuple,
     date_of: Callable,
 ):
     """(uid + key_fields) 기준 upsert 후, 영향받은 (uid, 날짜)마다 일일 요약을 다시 계산한다."""
+    if any(item.uid is not None and item.uid != uid for item in items):
+        raise HTTPException(status_code=403, detail="다른 기기의 데이터는 보낼 수 없습니다.")
     affected = set()
     for item in items:
-        data = item.model_dump()
-        filters = [model.uid == item.uid] + [getattr(model, f) == data[f] for f in key_fields]
+        data = {**item.model_dump(), "uid": uid}
+        filters = [model.uid == uid] + [getattr(model, f) == data[f] for f in key_fields]
         existing = db.query(model).filter(*filters).first()
         if existing:
             for k, v in data.items():
                 setattr(existing, k, v)
         else:
             db.add(model(**data))
-        affected.add((item.uid, date_of(item)))
+        affected.add((uid, date_of(item)))
     db.flush()
 
-    for uid, d in affected:
-        daily_summary(db, uid, d, commit=False)
+    for u, d in affected:
+        daily_summary(db, u, d, commit=False)
     db.commit()
     return {"ok": True, "received": len(items), "days_updated": len(affected)}
 
@@ -77,44 +83,44 @@ Batch = lambda dto: conlist(dto, max_length=MAX_BATCH)  # noqa: E731
 
 # 🚶 Steps
 @router.post("/steps")
-def ingest_steps(data: Batch(StepDTO), db: Session = Depends(get_db)):
-    return _upsert(db, data, StepData, ("start_time", "end_time"), lambda i: i.start_time.date())
+def ingest_steps(data: Batch(StepDTO), p: Principal = Depends(require_device), db: Session = Depends(get_db)):
+    return _upsert(db, p.uid, data, StepData, ("start_time", "end_time"), lambda i: i.start_time.date())
 
 
 # ❤️ Heart Rate — 예전에는 첫 번째 항목 날짜만 요약에 반영돼 자정을 넘는 배치가 누락됐다.
 @router.post("/heartrate")
-def ingest_heartrates(data: Batch(HeartRateDTO), db: Session = Depends(get_db)):
-    return _upsert(db, data, HeartRateData, ("time",), lambda i: i.time.date())
+def ingest_heartrates(data: Batch(HeartRateDTO), p: Principal = Depends(require_device), db: Session = Depends(get_db)):
+    return _upsert(db, p.uid, data, HeartRateData, ("time",), lambda i: i.time.date())
 
 
 # 📏 Distance
 @router.post("/distance")
-def ingest_distance(data: Batch(DistanceDTO), db: Session = Depends(get_db)):
-    return _upsert(db, data, DistanceData, ("start_time", "end_time"), lambda i: i.start_time.date())
+def ingest_distance(data: Batch(DistanceDTO), p: Principal = Depends(require_device), db: Session = Depends(get_db)):
+    return _upsert(db, p.uid, data, DistanceData, ("start_time", "end_time"), lambda i: i.start_time.date())
 
 
 # 🔥 Calories
 @router.post("/calories")
-def ingest_calories(data: Batch(CaloriesDTO), db: Session = Depends(get_db)):
-    return _upsert(db, data, CaloriesData, ("start_time", "end_time"), lambda i: i.start_time.date())
+def ingest_calories(data: Batch(CaloriesDTO), p: Principal = Depends(require_device), db: Session = Depends(get_db)):
+    return _upsert(db, p.uid, data, CaloriesData, ("start_time", "end_time"), lambda i: i.start_time.date())
 
 
 # 😴 Sleep — 수면은 “끝난 날짜” 기준
 @router.post("/sleep")
-def ingest_sleep(data: Batch(SleepDTO), db: Session = Depends(get_db)):
-    return _upsert(db, data, SleepData, ("start_time", "end_time"), lambda i: i.end_time.date())
+def ingest_sleep(data: Batch(SleepDTO), p: Principal = Depends(require_device), db: Session = Depends(get_db)):
+    return _upsert(db, p.uid, data, SleepData, ("start_time", "end_time"), lambda i: i.end_time.date())
 
 
 # 🏃 Exercise
 @router.post("/exercise")
-def ingest_exercise(data: Batch(ExerciseDTO), db: Session = Depends(get_db)):
-    return _upsert(db, data, ExerciseData, ("start_time", "end_time"), lambda i: i.start_time.date())
+def ingest_exercise(data: Batch(ExerciseDTO), p: Principal = Depends(require_device), db: Session = Depends(get_db)):
+    return _upsert(db, p.uid, data, ExerciseData, ("start_time", "end_time"), lambda i: i.start_time.date())
 
 
 # 🩸 Oxygen
 @router.post("/oxygen")
-def ingest_oxygen(data: Batch(OxygenDTO), db: Session = Depends(get_db)):
-    return _upsert(db, data, OxygenData, ("time",), lambda i: i.time.date())
+def ingest_oxygen(data: Batch(OxygenDTO), p: Principal = Depends(require_device), db: Session = Depends(get_db)):
+    return _upsert(db, p.uid, data, OxygenData, ("time",), lambda i: i.time.date())
 
 
 # --------------------------------------------
@@ -140,11 +146,10 @@ def _pill_to_dict(p: PillResult) -> dict:
 
 @router.post("/pill_image")
 async def ingest_pill_image(
-    uid: str = Form(...),
     file: UploadFile = File(...),
+    uid: str = Depends(get_current_uid),
     db: Session = Depends(get_db),
 ):
-    validate_uid(uid)
 
     # 1) 크기 제한을 지키며 읽기
     content = await file.read(config.MAX_UPLOAD_BYTES + 1)
@@ -163,13 +168,16 @@ async def ingest_pill_image(
     if fmt not in ALLOWED_IMAGE_FORMATS:
         raise HTTPException(status_code=400, detail="지원하지 않는 이미지 형식입니다.")
 
-    # 3) 파일명은 서버가 정한다 (사용자 입력 파일명/uid를 경로에 쓰지 않음)
+    # 3) 외부 유료 API(Gemini)를 부르므로 하루 한도를 건다 (검증을 통과한 요청만 센다)
+    pill_limiter.hit(uid)
+
+    # 4) 파일명은 서버가 정한다 (사용자 입력 파일명/uid를 경로에 쓰지 않음)
     os.makedirs(config.PILL_UPLOAD_DIR, exist_ok=True)
     save_path = os.path.join(config.PILL_UPLOAD_DIR, f"{uuid.uuid4().hex}{ALLOWED_IMAGE_FORMATS[fmt]}")
     with open(save_path, "wb") as f:
         f.write(content)
 
-    # 4) LLM 호출 (블로킹 네트워크 호출이므로 이벤트 루프를 막지 않게 스레드풀에서)
+    # 5) LLM 호출 (블로킹 네트워크 호출이므로 이벤트 루프를 막지 않게 스레드풀에서)
     try:
         llm_result = await run_in_threadpool(analyze_pill_image_llm, save_path)
     except Exception:
@@ -207,7 +215,7 @@ async def ingest_pill_image(
 
 # 💊 Pill results 조회 API
 @router.get("/pill_list")
-def get_pill_list(uid: str = Depends(uid_query), db: Session = Depends(get_db)):
+def get_pill_list(uid: str = Depends(get_current_uid), db: Session = Depends(get_db)):
     results = (
         db.query(PillResult)
         .filter(PillResult.uid == uid)
@@ -219,7 +227,7 @@ def get_pill_list(uid: str = Depends(uid_query), db: Session = Depends(get_db)):
 
 # 💊 Pill Result 삭제 API — 본인(uid) 기록만 삭제 가능
 @router.delete("/pill/{pill_id}")
-def delete_pill_result(pill_id: int, uid: str = Depends(uid_query), db: Session = Depends(get_db)):
+def delete_pill_result(pill_id: int, uid: str = Depends(get_current_uid), db: Session = Depends(get_db)):
     record = db.query(PillResult).filter(PillResult.id == pill_id, PillResult.uid == uid).first()
     if not record:
         raise HTTPException(status_code=404, detail="삭제할 데이터가 없습니다.")

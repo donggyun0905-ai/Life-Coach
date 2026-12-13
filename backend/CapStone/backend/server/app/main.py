@@ -8,10 +8,11 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .core import config
-from .models import fcm as _fcm_models  # noqa: F401  (테이블 등록용)
+from .models import device as _device_models  # noqa: F401  (테이블 등록용)
+from .models import fcm as _fcm_models  # noqa: F401
 from .models import health
 from .models import pill as _pill_models  # noqa: F401
-from .routers import Ai_api, data, fcm, ingest, meds, view
+from .routers import Ai_api, data, devices, fcm, ingest, meds, view
 from .schemas.database import engine
 
 logging.basicConfig(level=logging.INFO)
@@ -30,7 +31,7 @@ app.add_middleware(
     allow_origins=config.ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "X-DEVICE-TOKEN"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
@@ -45,6 +46,7 @@ async def security_headers(request: Request, call_next):
 
 
 # 라우터 등록
+app.include_router(devices.router)
 app.include_router(ingest.router)
 app.include_router(view.router)
 app.include_router(data.router)

@@ -13,13 +13,6 @@ load_dotenv()
 
 logger = logging.getLogger("lifecoach")
 
-_DEV_API_TOKEN = "local-dev-token"
-
-# 앱/안드로이드가 Authorization: Bearer <API_TOKEN> 으로 보내는 공용 토큰.
-API_TOKEN = os.getenv("API_TOKEN") or _DEV_API_TOKEN
-if API_TOKEN == _DEV_API_TOKEN:
-    logger.warning("API_TOKEN 환경변수가 없어 개발용 기본 토큰을 사용합니다. 배포 환경에서는 반드시 설정하세요.")
-
 # 전체 uid 목록 / 전체 데이터 덤프 같은 관리자 전용 API용 토큰. 비어 있으면 해당 API는 비활성화.
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 
@@ -36,6 +29,14 @@ ENABLE_DOCS = os.getenv("ENABLE_DOCS", "true").lower() == "true"
 # 알약 사진 저장 위치 / 최대 크기
 PILL_UPLOAD_DIR = os.getenv("PILL_UPLOAD_DIR", "pill_uploads")
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_MB", "8")) * 1024 * 1024
+
+# 하루 사용 한도 (외부 유료 API 남용·기기 대량 등록 방지). per = 기기(또는 IP)당, total = 서버 전체.
+PILL_DAILY_PER_DEVICE = int(os.getenv("PILL_DAILY_PER_DEVICE", "20"))
+PILL_DAILY_TOTAL = int(os.getenv("PILL_DAILY_TOTAL", "200"))
+REGISTER_DAILY_PER_IP = int(os.getenv("REGISTER_DAILY_PER_IP", "20"))
+REGISTER_DAILY_TOTAL = int(os.getenv("REGISTER_DAILY_TOTAL", "300"))
+PUSH_DAILY_PER_DEVICE = int(os.getenv("PUSH_DAILY_PER_DEVICE", "100"))
+PUSH_DAILY_TOTAL = int(os.getenv("PUSH_DAILY_TOTAL", "2000"))
 
 # Gemini Vision 모델 이름 (모델이 바뀌어도 코드 수정 없이 교체)
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")

@@ -3,15 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon';
 import { useSession } from '../context/SessionContext';
 import { getNativeStatus, isNative } from '../native/lifecoach';
-import { UID_RE } from '../utils/format';
+import { checkCode } from '../api/client';
+import { CODE_RE } from '../utils/format';
 
 const ROLES = {
   self: {
     icon: 'heart',
     title: '내 건강 보기',
     desc: '내 걸음·수면·심박과 복약을 확인해요',
-    codeLabel: '내 기기 코드',
-    codeHint: '휴대폰의 라이프코치 앱 첫 화면에 있는 코드예요. (길게 눌러 복사)',
+    codeLabel: '내 공유 코드',
+    codeHint: '휴대폰 라이프코치 앱의 \'더보기\'에 있는 코드예요. (길게 눌러 복사)',
     nameLabel: '이름 (선택)',
     namePlaceholder: '예: 홍길동',
     defaultName: '나',
@@ -20,8 +21,8 @@ const ROLES = {
     icon: 'users',
     title: '가족 건강 돌보기',
     desc: '부모님의 건강 상태와 복약을 함께 챙겨요',
-    codeLabel: '가족의 기기 코드',
-    codeHint: '가족 휴대폰의 라이프코치 앱 첫 화면에 있는 코드를 받아 입력하세요.',
+    codeLabel: '가족의 공유 코드',
+    codeHint: '가족 휴대폰 라이프코치 앱의 \'더보기\'에 있는 코드를 받아 입력하세요.',
     nameLabel: '부르는 이름',
     namePlaceholder: '예: 어머니',
     defaultName: '가족',
@@ -36,28 +37,37 @@ function Welcome() {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
 
-  const [deviceUid, setDeviceUid] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [deviceCode, setDeviceCode] = useState('');
   const cfg = role && ROLES[role];
 
-  // 안드로이드 앱에서는 이 휴대폰의 기기 코드를 자동으로 채운다.
+  // 안드로이드 앱에서는 이 휴대폰의 공유 코드를 자동으로 채운다.
   useEffect(() => {
     if (!isNative) return;
-    getNativeStatus().then((s) => s?.uid && setDeviceUid(s.uid));
+    getNativeStatus().then((s) => s?.shareCode && setDeviceCode(s.shareCode));
   }, []);
 
   const pickRole = (key) => {
     setRole(key);
-    setCode(key === 'self' ? deviceUid : '');
+    setCode(key === 'self' ? deviceCode : '');
   };
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    const uid = code.trim();
-    if (!UID_RE.test(uid)) {
-      setError('코드를 다시 확인해주세요. (영문·숫자·- _ 3~64자)');
+    const value = code.trim();
+    if (!CODE_RE.test(value)) {
+      setError('코드를 다시 확인해주세요. (lcs_로 시작하는 36자)');
       return;
     }
-    start(role, uid, name.trim() || cfg.defaultName);
+    setBusy(true);
+    try {
+      await checkCode(value);
+    } catch (err) {
+      setBusy(false);
+      setError(err.status === 401 ? '등록되지 않은 코드예요. 앱에서 코드를 다시 확인해주세요.' : '서버에 연결하지 못했어요. 잠시 후 다시 시도해주세요.');
+      return;
+    }
+    start(role, value, name.trim() || cfg.defaultName);
     navigate('/home', { replace: true });
   };
 
@@ -112,14 +122,14 @@ function Welcome() {
                   setCode(e.target.value);
                   setError('');
                 }}
-                placeholder="lc-xxxxxxxx-xxxx-..."
+                placeholder="lcs_..."
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck="false"
                 autoFocus
               />
               <p className="field-hint">
-                {role === 'self' && deviceUid && code === deviceUid ? '이 휴대폰의 코드를 자동으로 넣었어요.' : cfg.codeHint}
+                {role === 'self' && deviceCode && code === deviceCode ? '이 휴대폰의 코드를 자동으로 넣었어요.' : cfg.codeHint}
               </p>
               {error && <p className="field-error">{error}</p>}
             </div>
@@ -136,8 +146,8 @@ function Welcome() {
               />
             </div>
 
-            <button className="btn btn-primary btn-block" type="submit" disabled={!code.trim()}>
-              시작하기
+            <button className="btn btn-primary btn-block" type="submit" disabled={!code.trim() || busy}>
+              {busy ? '확인하는 중…' : '시작하기'}
             </button>
           </form>
         )}

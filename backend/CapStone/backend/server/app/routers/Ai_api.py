@@ -4,12 +4,12 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from ..core.config import today_local
-from ..core.security import get_current_uid, require_api_token
+from ..core.security import get_current_uid
 from ..models.health import DailySummary
 from ..models.open_Ai import run_open_ai_full_report
 from ..schemas.database import get_db
 
-router = APIRouter(prefix="/v1/ai", tags=["AI"], dependencies=[Depends(require_api_token)])
+router = APIRouter(prefix="/v1/ai", tags=["AI"])
 
 
 def _to_dict(r: DailySummary) -> dict:
